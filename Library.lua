@@ -20,7 +20,7 @@ local Library = {
     Priorities = {}, Ignore = {}, Unloaded = false,
     Folder = "Moneyhax", Title = "Moneyhax", Suffix = ".net", UID = tostring(LocalPlayer.UserId),
     ToggleKey = Enum.KeyCode.RightShift, TextSize = 12,
-    ToggleTime = 0.18, SliderTime = 0.12, DropTime = 0.22,
+    ToggleTime = 0.18, SliderTime = 0.12, DropTime = 0.22, RevealTime = 0.55, StepTime = 0.5,
 }
 
 local env = getgenv and getgenv() or _G
@@ -314,6 +314,50 @@ local function shell(width, height)
         BackgroundColor3 = "Inner" })
     stroke(inner, "Accent")
     return outer, inner
+end
+
+-- pixel dissolve: blocks cover the window, then clear (or fill) along a diagonal
+local function pixelCover(outer, hidden)
+    local block = 20
+    local width, height = outer.Size.X.Offset + 4, outer.Size.Y.Offset + 4
+    local cover = new("Frame", { Parent = outer, Position = UDim2.fromOffset(-2, -2), Size = UDim2.fromOffset(width, height),
+        BackgroundTransparency = 1, ZIndex = 40 })
+    local blocks = {}
+    local cols, rows = math.ceil(width / block), math.ceil(height / block)
+    for x = 0, cols - 1 do
+        for y = 0, rows - 1 do
+            local f = new("Frame", { Parent = cover, Position = UDim2.fromOffset(x * block, y * block),
+                Size = UDim2.fromOffset(math.min(block, width - x * block), math.min(block, height - y * block)),
+                BackgroundColor3 = "Background", BackgroundTransparency = hidden and 0 or 1 })
+            table.insert(blocks, { frame = f, at = (x + y) / math.max(cols + rows - 2, 1) })
+        end
+    end
+    return cover, blocks
+end
+
+local function dissolve(cover, blocks, showing)
+    local start = os.clock()
+    local k
+    repeat
+        k = math.clamp((os.clock() - start) / Library.RevealTime, 0, 1)
+        for _, b in ipairs(blocks) do
+            local v = math.clamp((k - b.at * 0.7) / 0.3, 0, 1)
+            v = math.floor(v * 3 + 0.5) / 3 -- stepped, so it reads as pixels
+            b.frame.BackgroundTransparency = showing and v or 1 - v
+        end
+        task.wait()
+    until k >= 1 or Library.Unloaded
+    if showing then cover:Destroy() end
+end
+
+local function reveal(outer) -- returns at once
+    local cover, blocks = pixelCover(outer, true)
+    task.spawn(dissolve, cover, blocks, true)
+end
+
+local function conceal(outer) -- yields until the window is covered
+    local cover, blocks = pixelCover(outer, false)
+    dissolve(cover, blocks, false)
 end
 
 local function textButton(parent, text, props)
@@ -953,6 +997,7 @@ function Library:CreateWindow(info)
         TextXAlignment = Enum.TextXAlignment.Right })
 
     local window = { Tabs = {} }
+    task.defer(reveal, main) -- after the caller has filled it with tabs
     local active
 
     local function show(tab, sub)
@@ -1249,6 +1294,7 @@ function Library:Login(info)
     local _, user = inputBox(body, "username")
     local _, pass = inputBox(body, "password", true)
     local button = textButton(body, "login")
+    reveal(outer)
     local done, busy = false, false
     Library:Connect(button.Activated, function()
         if busy then return end
@@ -1262,6 +1308,7 @@ function Library:Login(info)
         end
     end)
     repeat task.wait() until done or self.Unloaded
+    if done then conceal(outer) end
     outer:Destroy()
     blur:Destroy()
     return done
@@ -1270,7 +1317,7 @@ end
 -- returns true on Execute, false on Exit (which also unloads)
 function Library:Loader(info)
     local blur = withBlur()
-    local outer, inner = shell(360, 112)
+    local outer, inner = shell(360, 130)
     local icon = new("ImageLabel", { Parent = inner, Position = UDim2.fromOffset(12, 14), Size = UDim2.fromOffset(44, 44),
         BackgroundColor3 = "Section", Image = info.Icon or "" })
     stroke(icon)
@@ -1280,14 +1327,43 @@ function Library:Loader(info)
             info.Updated or "N/A", (info.StatusColor or rgb(110, 220, 120)):ToHex(), info.Status or "N/A") })
     local run = textButton(inner, "Execute", { Position = UDim2.new(1, -112, 0, 14), Size = UDim2.fromOffset(102, 18) })
     local exit = textButton(inner, "Exit", { Position = UDim2.new(1, -112, 0, 38), Size = UDim2.fromOffset(102, 18) })
+    local bar = new("Frame", { Parent = inner, Position = UDim2.new(0, 12, 1, -9), Size = UDim2.new(1, -24, 0, 3),
+        BackgroundColor3 = "Section" })
+    local fill = new("Frame", { Parent = bar, Size = UDim2.fromScale(0, 1), BackgroundColor3 = "Accent" })
+    new("UIGradient", { Parent = fill, Transparency = NumberSequence.new(0.6, 0) })
+    local status = new("TextLabel", { Parent = inner, Position = UDim2.new(0, 12, 1, -24), Size = UDim2.new(1, -24, 0, 13),
+        TextXAlignment = Enum.TextXAlignment.Left })
+    reveal(outer)
     local choice
     Library:Connect(run.Activated, function() choice = true end)
     Library:Connect(exit.Activated, function() choice = false end)
     repeat task.wait() until choice ~= nil or self.Unloaded
+
+    local failed = false
+    if choice then
+        run.Visible, exit.Visible = false, false
+        -- info.Steps = { { "label", function() end }, ... }
+        local steps = info.Steps or { { "loading" } }
+        for i, step in ipairs(steps) do
+            status.Text = step[1] .. "..."
+            self:Tween(fill, self.StepTime, { Size = UDim2.fromScale(i / #steps, 1) })
+            task.wait(self.StepTime)
+            if step[2] then
+                local ok, err = pcall(step[2])
+                if not ok then
+                    failed = true
+                    warn("[ui] load step '" .. step[1] .. "': " .. tostring(err))
+                    self:Notify("failed: " .. step[1], 4)
+                    break
+                end
+            end
+        end
+    end
+    if choice and not failed then conceal(outer) end
     outer:Destroy()
     blur:Destroy()
-    if choice == false then self:Unload() end
-    return choice == true
+    if choice == false or failed then self:Unload() end
+    return choice == true and not failed
 end
 
 function Library:OnUnload(fn) self.UnloadCallback = fn end
