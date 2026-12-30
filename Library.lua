@@ -1717,10 +1717,10 @@ function Library:CreateTaskbar(icon)
     tool("skins", "skin changer", 400, 300, 0, buildSkins)
 
     shade(bar)
-    local items = { { "menu", self.Title .. self.Suffix }, { "esp", "esp preview" }, { "console", "console" }, { "skins", "skin changer" } }
+    local items = { { "menu" }, { "esp" }, { "console" }, { "skins" } }
     local x = 4
     for _, item in ipairs(items) do
-        local id, text = item[1], item[2]
+        local id = item[1]
         local button = textButton(bar, "", { Position = UDim2.fromOffset(x, 4), Size = UDim2.fromOffset(30, 28) })
         if id == "menu" and icon then
             new("ImageLabel", { Parent = button, Position = UDim2.fromOffset(8, 7), Size = UDim2.fromOffset(14, 14),
@@ -1728,13 +1728,6 @@ function Library:CreateTaskbar(icon)
         else
             pixelIcon(button, ICONS[id], UDim2.fromOffset(8, 7))
         end
-        local tip = new("Frame", { Parent = bar, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromOffset(x + 15, 42),
-            Size = UDim2.fromOffset(textWidth(text) + 14, 19), BackgroundColor3 = "Section", Visible = false, ZIndex = 20 })
-        stroke(tip)
-        shade(tip)
-        new("TextLabel", { Parent = tip, Size = UDim2.fromScale(1, 1), Text = text, TextColor3 = "Text" })
-        self:Connect(button.MouseEnter, function() tip.Visible = true end)
-        self:Connect(button.MouseLeave, function() tip.Visible = false end)
         local entry = self.Windows[id]
         entry.Line = new("Frame", { Parent = button, Position = UDim2.new(0, 0, 1, -2), Size = UDim2.new(1, 0, 0, 2),
             BackgroundColor3 = "Accent" })
@@ -1855,4 +1848,4 @@ function Library:Unload()
     table.clear(self.Registry)
 end
 
-return Library
+return Library 
