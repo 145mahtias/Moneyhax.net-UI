@@ -21,6 +21,7 @@ local Library = {
     Folder = "Moneyhax", Title = "Moneyhax", Suffix = ".net", UID = tostring(LocalPlayer.UserId),
     ToggleKey = Enum.KeyCode.RightShift, TextSize = 12,
     ToggleTime = 0.18, SliderTime = 0.12, DropTime = 0.22, RevealTime = 0.55, StepTime = 0.5,
+    PageOutTime = 0.1, PageInTime = 0.16,
 }
 
 local env = getgenv and getgenv() or _G
@@ -350,14 +351,59 @@ local function dissolve(cover, blocks, showing)
     if showing then cover:Destroy() end
 end
 
-local function reveal(outer) -- returns at once
-    local cover, blocks = pixelCover(outer, true)
-    task.spawn(dissolve, cover, blocks, true)
+-- for the length of a fade the window sits in a fullscreen CanvasGroup: it fades as one piece and
+-- its strokes (which sit outside the frame) are not clipped
+local function fadeHost(outer, startTransparency)
+    local host = new("CanvasGroup", { Parent = Gui, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1,
+        GroupTransparency = startTransparency })
+    outer.Parent = host
+    return host
 end
 
-local function conceal(outer) -- yields until the window is covered
+-- page fade without a CanvasGroup: the transparency of every part is scaled toward invisible,
+-- so the tiled outline images keep rendering exactly as they were built
+local function snapshot(root)
+    local list = {}
+    for _, inst in ipairs(root:GetDescendants()) do
+        local props = {}
+        if inst:IsA("GuiObject") then props.BackgroundTransparency = inst.BackgroundTransparency end
+        if inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox") then
+            props.TextTransparency, props.TextStrokeTransparency = inst.TextTransparency, inst.TextStrokeTransparency
+        end
+        if inst:IsA("ImageLabel") or inst:IsA("ImageButton") then props.ImageTransparency = inst.ImageTransparency end
+        if inst:IsA("ScrollingFrame") then props.ScrollBarImageTransparency = inst.ScrollBarImageTransparency end
+        if next(props) then table.insert(list, { inst, props }) end
+    end
+    return list
+end
+
+local function applyAlpha(list, alpha) -- 1 = as built, 0 = invisible
+    for _, entry in ipairs(list) do
+        local inst = entry[1]
+        if inst.Parent then
+            for prop, base in pairs(entry[2]) do inst[prop] = 1 - (1 - base) * alpha end
+        end
+    end
+end
+
+local function reveal(outer) -- returns at once; the window fades in while the pixel cover clears
+    local host = fadeHost(outer, 1)
+    local cover, blocks = pixelCover(outer, true)
+    Library:Tween(host, Library.RevealTime, { GroupTransparency = 0 })
+    task.spawn(function()
+        dissolve(cover, blocks, true)
+        if Library.Unloaded then return end
+        outer.Parent = Gui
+        host:Destroy()
+    end)
+end
+
+local function conceal(outer) -- yields until the window is gone; the window fades out while the cover closes
+    local host = fadeHost(outer, 0)
     local cover, blocks = pixelCover(outer, false)
+    Library:Tween(host, Library.RevealTime, { GroupTransparency = 1 })
     dissolve(cover, blocks, false)
+    host:Destroy() -- takes the window with it; callers destroy it again harmlessly
 end
 
 local function textButton(parent, text, props)
@@ -997,8 +1043,64 @@ function Library:CreateWindow(info)
         TextXAlignment = Enum.TextXAlignment.Right })
 
     local window = { Tabs = {} }
-    task.defer(reveal, main) -- after the caller has filled it with tabs
+    local built = false
+    task.defer(function() -- after the caller has filled it with tabs
+        built = true
+        reveal(main)
+    end)
     local active
+    local shownSub, fadeToken = nil, 0
+
+    local function restore(sub) -- hand a page back with its built look, so changes made while hidden stay correct
+        if sub.FadeList then applyAlpha(sub.FadeList, 1); sub.FadeList, sub.Alpha = nil, nil end
+    end
+    local function fadeTo(sub, from, to, duration, token) -- false when a newer click took over
+        sub.FadeList = sub.FadeList or snapshot(sub.Page)
+        local start = os.clock()
+        local k
+        repeat
+            if token ~= fadeToken or Library.Unloaded then return false end
+            k = math.clamp((os.clock() - start) / duration, 0, 1)
+            sub.Alpha = from + (to - from) * (1 - (1 - k) ^ 2)
+            applyAlpha(sub.FadeList, sub.Alpha)
+            task.wait()
+        until k >= 1
+        return true
+    end
+
+    -- outgoing page fades out, then the incoming one fades in; a newer click cancels the older fade
+    local function swapPage(nextSub)
+        if nextSub == shownSub then return end
+        local previous = shownSub
+        shownSub = nextSub
+        fadeToken = fadeToken + 1
+        local token = fadeToken
+        for _, t in ipairs(window.Tabs) do
+            for _, s in ipairs(t.Subs) do
+                if s ~= previous and s ~= nextSub then restore(s); s.Page.Visible = false end
+            end
+        end
+        if not built then -- window is still being assembled and is not on screen yet
+            if previous then restore(previous); previous.Page.Visible = false end
+            if nextSub then restore(nextSub); nextSub.Page.Visible = true end
+            return
+        end
+        task.spawn(function()
+            if previous and previous.Page.Visible then
+                if not fadeTo(previous, previous.Alpha or 1, 0, Library.PageOutTime, token) then return end
+            end
+            if previous then restore(previous); previous.Page.Visible = false end
+            if nextSub then
+                if not nextSub.Page.Visible then
+                    nextSub.FadeList = snapshot(nextSub.Page)
+                    nextSub.Alpha = 0
+                    applyAlpha(nextSub.FadeList, 0)
+                    nextSub.Page.Visible = true
+                end
+                if fadeTo(nextSub, nextSub.Alpha or 0, 1, Library.PageInTime, token) then restore(nextSub) end
+            end
+        end)
+    end
 
     local function show(tab, sub)
         closePopup()
@@ -1010,11 +1112,11 @@ function Library:CreateWindow(info)
             Library:Set(t.Button, "TextColor3", on and "Accent" or "Dim")
             t.SubHolder.Visible = on
             for _, s in ipairs(t.Subs) do
-                s.Page.Visible = on and s == t.Current
                 Library:Set(s.Button, "TextColor3", s == t.Current and "Accent" or "Dim")
             end
         end
         crumb.Text = tab.Current and (tab.Name .. " > " .. tab.Current.Name) or tab.Name
+        swapPage(tab.Current)
     end
 
     function window:AddTab(name)
