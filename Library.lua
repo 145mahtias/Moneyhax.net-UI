@@ -12,13 +12,15 @@ local TextService = service("TextService")
 local Lighting = service("Lighting")
 local Stats = service("Stats")
 local Marketplace = service("MarketplaceService")
+local TweenService = service("TweenService")
 local LocalPlayer = Players.LocalPlayer
 
 local Library = {
     Toggles = {}, Options = {}, Registry = {}, Connections = {}, KeyPickers = {},
     Priorities = {}, Ignore = {}, Unloaded = false,
-    Folder = "matipub", Title = "mati", Suffix = ".pub", UID = tostring(LocalPlayer.UserId),
+    Folder = "Moneyhax", Title = "Moneyhax", Suffix = ".net", UID = tostring(LocalPlayer.UserId),
     ToggleKey = Enum.KeyCode.RightShift, TextSize = 12,
+    ToggleTime = 0.18, SliderTime = 0.12, DropTime = 0.22,
 }
 
 local env = getgenv and getgenv() or _G
@@ -27,7 +29,7 @@ env.Toggles, env.Options = Library.Toggles, Library.Options
 local function rgb(r, g, b) return Color3.fromRGB(r, g, b) end
 local function theme(accent, back, inner, section, border)
     return { Accent = accent, Background = back, Inner = inner, Section = section, Border = border,
-        Text = rgb(255, 255, 255), Dim = rgb(140, 140, 140) }
+        Text = rgb(255, 255, 255), Dim = rgb(140, 140, 140), Edge = border:Lerp(accent, 0.4) }
 end
 
 Library.ThemeOrder = { "Aptitude", "Lavender", "Gamesense", "Entropy", "Dracula", "Wine" }
@@ -64,11 +66,61 @@ end
 -- ProggyClean has no bold face, so headings get their own
 local HeadingFont = Font.new("rbxasset://fonts/families/Arimo.json", Enum.FontWeight.Bold)
 
+-- pixel outline tiles (grayscale PNGs, tinted by the theme) -------------------
+local Tiles = {}
+do
+    local sources = {
+        h1 = "\137\080\078\071\013\010\026\010\000\000\000\013\073\072\068\082\000\000\000\128\000\000\000\001\008\000\000\000\000\051\185\249\106\000\000\000\040\073\068\065\084\120\218\099\248\143\004\174\033\129\077\064\208\135\004\242\128\032\004\009\056\097\001\200\242\032\245\200\250\065\230\033\155\015\179\019\000\100\160\075\085\083\157\228\106\000\000\000\000\073\069\078\068\174\066\096\130",
+        v1 = "\137\080\078\071\013\010\026\010\000\000\000\013\073\072\068\082\000\000\000\001\000\000\000\128\008\000\000\000\000\239\146\092\040\000\000\000\043\073\068\065\084\120\218\099\248\207\128\029\094\195\001\055\065\097\031\014\152\007\133\033\056\160\019\145\016\151\126\152\249\184\236\135\185\015\151\251\209\252\009\000\125\234\075\085\134\052\054\107\000\000\000\000\073\069\078\068\174\066\096\130",
+        h2 = "\137\080\078\071\013\010\026\010\000\000\000\013\073\072\068\082\000\000\000\128\000\000\000\002\008\000\000\000\000\181\045\139\196\000\000\000\045\073\068\065\084\120\218\099\248\143\004\174\033\129\077\064\208\135\004\242\128\032\004\009\056\097\001\200\242\032\245\200\250\065\230\033\155\015\179\147\097\032\044\069\006\000\078\160\150\169\022\073\182\095\000\000\000\000\073\069\078\068\174\066\096\130",
+        v2 = "\137\080\078\071\013\010\026\010\000\000\000\013\073\072\068\082\000\000\000\002\000\000\000\128\008\000\000\000\000\004\165\231\043\000\000\000\057\073\068\065\084\120\218\133\194\049\013\000\064\008\003\064\180\161\001\029\072\169\152\138\193\014\191\118\232\135\203\197\078\156\135\018\062\037\090\150\223\178\242\158\191\117\175\150\240\091\130\114\124\202\217\251\250\015\033\180\150\169\253\098\043\077\000\000\000\000\073\069\078\068\174\066\096\130",
+    }
+    local ok, err = pcall(function()
+        if not isfolder(Library.Folder) then makefolder(Library.Folder) end
+        for name, bytes in pairs(sources) do
+            local path = Library.Folder .. "/edge_" .. name .. ".png"
+            writefile(path, bytes)
+            Tiles[name] = getcustomasset(path)
+        end
+    end)
+    if not ok then warn("[ui] pixel tiles unavailable, using solid outlines: " .. tostring(err)) end
+end
+
 -- helpers --------------------------------------------------------------------
 function Library:Connect(signal, fn)
     local c = signal:Connect(fn)
     table.insert(self.Connections, c)
     return c
+end
+
+-- one live tween per instance and channel, so fast clicks and drags do not fight
+local running = setmetatable({}, { __mode = "k" })
+function Library:Tween(inst, duration, props, channel)
+    channel = channel or "main"
+    running[inst] = running[inst] or {}
+    if running[inst][channel] then running[inst][channel]:Cancel() end
+    local tween = TweenService:Create(inst, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props)
+    running[inst][channel] = tween
+    tween:Play()
+    return tween
+end
+
+-- animated version of Set: binds the theme key, then eases toward it
+function Library:Fade(inst, prop, key, duration)
+    self.Registry[inst] = self.Registry[inst] or {}
+    self.Registry[inst][prop] = key
+    self:Tween(inst, duration, { [prop] = self.Theme[key] }, prop)
+end
+
+-- slide a clipping frame between 0 and `height`, hiding it once closed
+local function slide(clip, open, height)
+    if open then clip.Visible = true end
+    local tween = Library:Tween(clip, Library.DropTime, { Size = UDim2.new(1, 0, 0, open and height or 0) })
+    if not open then
+        tween.Completed:Connect(function(state)
+            if state == Enum.PlaybackState.Completed then clip.Visible = false end
+        end)
+    end
 end
 
 function Library:Safe(fn, ...)
@@ -108,9 +160,39 @@ local function new(class, props, children)
     return inst
 end
 
-local function stroke(parent, key)
-    return new("UIStroke", { Parent = parent, Color = key or "Border", Thickness = 1,
-        ApplyStrokeMode = Enum.ApplyStrokeMode.Border, LineJoinMode = Enum.LineJoinMode.Miter })
+-- one tiled strip; thickness 2 uses the dithered two-row tile
+local function strip(parent, key, vertical, thickness, position, size, z)
+    local name = (vertical and "v" or "h") .. thickness
+    local img = new("ImageLabel", { Parent = parent, Position = position, Size = size, ZIndex = z or 10,
+        BackgroundTransparency = 1 })
+    if Tiles[name] then
+        img.Image = Tiles[name]
+        img.ScaleType = Enum.ScaleType.Tile
+        img.TileSize = vertical and UDim2.fromOffset(thickness, 128) or UDim2.fromOffset(128, thickness)
+        img.ResampleMode = Enum.ResamplerMode.Pixelated
+        Library:Set(img, "ImageColor3", key)
+    else
+        img.BackgroundTransparency = 0
+        Library:Set(img, "BackgroundColor3", key)
+    end
+    return img
+end
+
+-- four strips just outside the parent. Scale-based, so AutomaticSize parents still shrink
+local function stroke(parent, key, thickness)
+    key = key == "Accent" and "Accent" or "Edge"
+    local t = thickness or (key == "Accent" and 2 or 1)
+    local sides = {
+        strip(parent, key, false, t, UDim2.fromOffset(-t, -t), UDim2.new(1, 2 * t, 0, t)),
+        strip(parent, key, false, t, UDim2.new(0, -t, 1, 0), UDim2.new(1, 2 * t, 0, t)),
+        strip(parent, key, true, t, UDim2.fromOffset(-t, 0), UDim2.new(0, t, 1, 0)),
+        strip(parent, key, true, t, UDim2.fromScale(1, 0), UDim2.new(0, t, 1, 0)),
+    }
+    return { SetKey = function(_, newKey)
+        for _, img in ipairs(sides) do
+            Library:Set(img, img.Image ~= "" and "ImageColor3" or "BackgroundColor3", newKey)
+        end
+    end }
 end
 
 local function list(parent, pad, horizontal)
@@ -167,19 +249,66 @@ local Gui = new("ScreenGui", { Name = HttpService:GenerateGUID(false), ResetOnSp
 Gui.Parent = gethui and gethui() or service("CoreGui")
 Library.Gui = Gui
 
+-- title: ProggyClean struck twice (1px apart) for bold, sliced into cells so the wave stays blocky
+local function waveTitle(outer)
+    local CELL_W, CELL_H, ROWS, TOP = 3, 4, 7, 1 -- rows span the whole title bar so no glyph gets clipped
+    local text = Library.Title .. Library.Suffix
+    local size = Library.TextSize + 1
+    local span = textWidth(text) + 16
+    local boxWidth = outer.Size.X.Offset
+    local holder = new("Frame", { Parent = outer, Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1, Active = true })
+    local cells = {}
+    local first = math.floor((boxWidth - span) / 2)
+    for col = 0, math.ceil(span / CELL_W) - 1 do
+        for r = 0, ROWS - 1 do
+            local x, y = first + col * CELL_W, TOP + r * CELL_H
+            local clip = new("Frame", { Parent = holder, Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(CELL_W, CELL_H),
+                BackgroundTransparency = 1, ClipsDescendants = true })
+            local labels = {}
+            for strike = 0, 1 do
+                labels[#labels + 1] = new("TextLabel", { Parent = clip, Position = UDim2.fromOffset(strike - x, -y),
+                    Size = UDim2.fromOffset(boxWidth, 30), Text = text, TextSize = size, TextStrokeTransparency = 1 })
+            end
+            cells[#cells + 1] = { labels = labels, phase = col + r }
+        end
+    end
+
+    local last, connection = nil, nil
+    local function paint(step)
+        local accent = Library.Theme.Accent
+        local dark = accent:Lerp(Color3.new(0, 0, 0), 0.45)
+        for _, cell in ipairs(cells) do
+            local t = (cell.phase - step) % 24
+            local k = (t <= 12 and t or 24 - t) / 12 -- triangle wave, 0..1
+            k = math.floor(k * 5 + 0.5) / 5          -- hard colour steps
+            local color
+            if k < 0.5 then
+                color = Color3.new(1, 1, 1):Lerp(accent, k * 2)
+            else
+                color = accent:Lerp(dark, (k - 0.5) * 2)
+            end
+            for _, label in ipairs(cell.labels) do label.TextColor3 = color end
+        end
+    end
+    -- TextColor3 is driven here, so drop the theme binding these labels got on creation
+    for _, cell in ipairs(cells) do
+        for _, label in ipairs(cell.labels) do Library.Registry[label] = nil end
+    end
+    paint(0)
+    connection = Library:Connect(RunService.RenderStepped, function()
+        if not outer.Parent then connection:Disconnect() return end
+        local step = math.floor(os.clock() * 14)
+        if step ~= last then last = step; paint(step) end
+    end)
+    return holder
+end
+
 -- window shell shared by main, login and loader
 local function shell(width, height)
     local outer = new("Frame", { Parent = Gui, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
         Size = UDim2.fromOffset(width, height), BackgroundColor3 = "Background", Active = true })
-    stroke(outer)
-    local title = new("TextLabel", { Parent = outer, Size = UDim2.new(1, 0, 0, 30), RichText = true,
-        TextColor3 = "Text", TextSize = Library.TextSize + 1, FontFace = HeadingFont })
-    local function paintTitle()
-        title.Text = string.format('%s<font color="#%s">%s</font>', Library.Title, Library.Theme.Accent:ToHex(), Library.Suffix)
-    end
-    paintTitle()
-    Library.TitlePainters = Library.TitlePainters or {}
-    table.insert(Library.TitlePainters, paintTitle)
+    stroke(outer, "Accent")
+    local title = waveTitle(outer)
     makeDraggable(title, outer)
     local inner = new("Frame", { Parent = outer, Position = UDim2.fromOffset(10, 30), Size = UDim2.new(1, -20, 1, -40),
         BackgroundColor3 = "Inner" })
@@ -411,18 +540,28 @@ local function addons(obj, frame, holderParent)
 
     -- arrow that expands a nested container with the accent guide line
     function obj:AddSettings(open)
-        local wrap = new("Frame", { Parent = holderParent, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
-            BackgroundTransparency = 1, Visible = open == true })
-        local body = new("Frame", { Parent = wrap, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -10, 0, 0),
+        local expanded = open == true
+        local wrap = new("Frame", { Parent = holderParent, Size = UDim2.new(1, 0, 0, 0), ClipsDescendants = true,
+            BackgroundTransparency = 1, Visible = expanded })
+        local body = new("Frame", { Parent = wrap, Position = UDim2.fromOffset(10, 1), Size = UDim2.new(1, -11, 0, 0),
             AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1 })
         list(body, 4)
-        local guide = new("Frame", { Parent = wrap, Position = UDim2.fromOffset(4, -3), Size = UDim2.fromOffset(2, 0),
+        local guide = new("Frame", { Parent = wrap, Position = UDim2.fromOffset(4, 0), Size = UDim2.fromOffset(2, 0),
             BackgroundColor3 = "Accent", BackgroundTransparency = 0.4 })
+        local function height() return body.AbsoluteSize.Y + 2 end
         Library:Connect(body:GetPropertyChangedSignal("AbsoluteSize"), function()
             guide.Size = UDim2.fromOffset(2, body.AbsoluteSize.Y)
+            -- a dropdown animating inside an open section drives the height directly
+            if expanded then Library:Tween(wrap, 0, { Size = UDim2.new(1, 0, 0, height()) }) end
         end)
         local arrow = new("TextButton", { Parent = slot, Size = UDim2.fromOffset(10, 13), Text = "▾", LayoutOrder = 100 })
-        Library:Connect(arrow.Activated, function() wrap.Visible = not wrap.Visible end)
+        arrow.Text = expanded and "▴" or "▾"
+        Library:Connect(arrow.Activated, function()
+            expanded = not expanded
+            arrow.Text = expanded and "▴" or "▾"
+            slide(wrap, expanded, height())
+        end)
+        if expanded then wrap.Size = UDim2.new(1, 0, 0, height()) end
         return container(body)
     end
     return obj
@@ -439,12 +578,18 @@ function Container:AddToggle(idx, info)
     local box = new("Frame", { Parent = frame, Position = UDim2.fromOffset(0, 2), Size = UDim2.fromOffset(10, 10), BackgroundColor3 = "Section" })
     local edge = stroke(box)
     shade(box)
+    local mark = new("Frame", { Parent = box, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(0, 0), BackgroundColor3 = "Accent", BackgroundTransparency = 1 })
+    shade(mark)
     local label = new("TextLabel", { Parent = frame, Position = UDim2.fromOffset(16, 0), Size = UDim2.new(1, -16, 1, 0),
         Text = toggle.Text, TextXAlignment = Enum.TextXAlignment.Left })
     local function paint()
-        Library:Set(box, "BackgroundColor3", toggle.Value and "Accent" or "Section")
-        Library:Set(edge, "Color", toggle.Value and "Accent" or "Border")
-        Library:Set(label, "TextColor3", toggle.Value and "Text" or "Dim")
+        local on, t = toggle.Value, Library.ToggleTime
+        Library:Tween(mark, t, { Size = on and UDim2.fromScale(1, 1) or UDim2.fromOffset(0, 0),
+            BackgroundTransparency = on and 0 or 1 })
+        edge:SetKey(on and "Accent" or "Edge")
+        Library:Fade(label, "TextColor3", on and "Text" or "Dim", t)
+        Library:Tween(label, t, { Position = UDim2.fromOffset(on and 18 or 16, 0) }, "shift")
     end
     function toggle:SetValue(value)
         value = not not value
@@ -530,12 +675,12 @@ function Container:AddSlider(idx, info)
     local bar = new("Frame", { Parent = frame, Position = UDim2.fromOffset(0, 16), Size = UDim2.new(1, 0, 0, 10),
         BackgroundColor3 = "Section", Active = true })
     stroke(bar)
-    local fill = new("Frame", { Parent = bar, BackgroundColor3 = "Accent" })
-    shade(fill)
+    local fill = new("Frame", { Parent = bar, BackgroundColor3 = "Accent", Size = UDim2.fromScale(0, 1) })
+    new("UIGradient", { Parent = fill, Transparency = NumberSequence.new(0.75, 0) }) -- soft fade toward the handle end
     local read = new("TextLabel", { Parent = bar, Size = UDim2.fromScale(1, 1), TextColor3 = "Text", ZIndex = 2, TextStrokeTransparency = 0 })
     local function paint()
         local span = slider.Max - slider.Min
-        fill.Size = UDim2.fromScale(span > 0 and (slider.Value - slider.Min) / span or 0, 1)
+        Library:Tween(fill, Library.SliderTime, { Size = UDim2.fromScale(span > 0 and (slider.Value - slider.Min) / span or 0, 1) })
         read.Text = string.format("%." .. rounding .. "f", slider.Value) .. (info.Suffix or "")
     end
     function slider:SetValue(value)
@@ -570,21 +715,33 @@ function Container:AddDropdown(idx, info)
     local head = textButton(wrap, "")
     local shown = new("TextLabel", { Parent = head, Position = UDim2.fromOffset(5, 0), Size = UDim2.new(1, -22, 1, 0),
         TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = "Accent", TextTruncate = Enum.TextTruncate.AtEnd })
-    new("TextLabel", { Parent = head, Position = UDim2.new(1, -16, 0, 0), Size = UDim2.new(0, 12, 1, 0), Text = "▾" })
-    local drop = new("Frame", { Parent = wrap, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
-        BackgroundColor3 = "Section", Visible = false })
-    stroke(drop)
+    new("TextLabel", { Parent = head, Name = "Arrow", Position = UDim2.new(1, -16, 0, 0), Size = UDim2.new(0, 12, 1, 0), Text = "▾" })
+    local clip = new("Frame", { Parent = wrap, Size = UDim2.new(1, 0, 0, 0), ClipsDescendants = true,
+        BackgroundTransparency = 1, Visible = false })
+    local dropHolder = new("Frame", { Parent = clip, Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = "Section" })
+    stroke(dropHolder)
+    local drop = new("Frame", { Parent = dropHolder, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+        BackgroundTransparency = 1 })
     list(drop, 0)
 
-    local rows = {}
+    local rows, open = {}, false
+    local arrow = head:FindFirstChild("Arrow")
+    local function setOpen(state)
+        open = state
+        arrow.Text = open and "▴" or "▾"
+        slide(clip, open, #dd.Values * 15 + 2)
+    end
     local function selected(v) if multi then return dd.Value[v] == true end return dd.Value == v end
     local function paint()
         local names = {}
         for _, v in ipairs(dd.Values) do
             if selected(v) then table.insert(names, tostring(v)) end
             if rows[v] then
-                Library:Set(rows[v], "TextColor3", selected(v) and "Accent" or "Dim")
-                rows[v].Text = (selected(v) and "  " or " ") .. tostring(v)
+                -- chosen rows only light up, the text never moves
+                local on = selected(v)
+                Library:Fade(rows[v], "TextColor3", on and "Text" or "Dim", Library.ToggleTime)
+                Library:Tween(rows[v], Library.ToggleTime, { BackgroundTransparency = on and 0.8 or 1 }, "glow")
             end
         end
         shown.Text = #names > 0 and table.concat(names, ", ") or "none"
@@ -608,7 +765,7 @@ function Container:AddDropdown(idx, info)
         table.clear(rows)
         for i, v in ipairs(values) do
             local r = new("TextButton", { Parent = drop, Size = UDim2.new(1, 0, 0, 15), LayoutOrder = i,
-                TextXAlignment = Enum.TextXAlignment.Left })
+                Text = " " .. tostring(v), BackgroundColor3 = "Accent", TextXAlignment = Enum.TextXAlignment.Left })
             rows[v] = r
             r.Activated:Connect(function()
                 if multi then
@@ -616,14 +773,14 @@ function Container:AddDropdown(idx, info)
                     map[v] = not map[v] or nil
                     self:SetValue(map)
                 else
-                    drop.Visible = false
-                    self:SetValue(v)
+                    self:SetValue(v) -- stays open; the header closes it
                 end
             end)
         end
         paint()
+        if open then slide(clip, true, #values * 15 + 2) end
     end
-    Library:Connect(head.Activated, function() drop.Visible = not drop.Visible end)
+    Library:Connect(head.Activated, function() setOpen(not open) end)
     dd:SetValues(dd.Values)
     if info.Default ~= nil then
         local def = info.Default
@@ -638,9 +795,11 @@ end
 -- always-open list box (config and theme lists)
 function Container:AddList(idx, info)
     local lb = signalled({ Type = "List", Values = info.Values or {}, Value = info.Default }, info)
-    local frame = new("ScrollingFrame", { Parent = self.Frame, Size = UDim2.new(1, 0, 0, info.Height or 110),
-        BackgroundColor3 = "Section", CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 2 })
-    stroke(frame)
+    local listHolder = new("Frame", { Parent = self.Frame, Size = UDim2.new(1, 0, 0, info.Height or 110),
+        BackgroundColor3 = "Section" })
+    stroke(listHolder)
+    local frame = new("ScrollingFrame", { Parent = listHolder, Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 2 })
     list(frame, 0)
     local function paint()
         for _, child in ipairs(frame:GetChildren()) do
@@ -766,10 +925,10 @@ end
 local function groupbox(column, name)
     local box = new("Frame", { Parent = column, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = "Section" })
     stroke(box)
-    new("Frame", { Parent = box, Size = UDim2.new(1, 0, 0, 1), Position = UDim2.fromOffset(0, 6), BackgroundColor3 = "Accent" })
+    strip(box, "Accent", false, 2, UDim2.fromOffset(0, 5), UDim2.new(1, 0, 0, 2))
     local title = new("TextLabel", { Parent = box, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromScale(0.5, 0),
         Size = UDim2.fromOffset(textWidth(name) + 12, 13), Text = name, FontFace = HeadingFont, TextColor3 = "Text",
-        BackgroundColor3 = "Section" })
+        BackgroundColor3 = "Section", ZIndex = 11 })
     title.BackgroundTransparency = 0
     local body = new("Frame", { Parent = box, Position = UDim2.fromOffset(6, 17), Size = UDim2.new(1, -12, 0, 0),
         AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1 })
@@ -846,14 +1005,24 @@ function Library:CreateWindow(info)
                         AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 0,
                         Position = side == 1 and UDim2.new() or UDim2.new(0.5, 4, 0, 0), Size = UDim2.new(0.5, -4, 1, 0) })
                     list(c, 7)
-                    new("UIPadding", { Parent = c, PaddingLeft = UDim.new(0, 1), PaddingRight = UDim.new(0, 1), PaddingBottom = UDim.new(0, 2) })
+                    new("UIPadding", { Parent = c, PaddingLeft = UDim.new(0, 1), PaddingRight = UDim.new(0, 1), PaddingBottom = UDim.new(0, 2), PaddingTop = UDim.new(0, 1) })
                     columns[side] = c
                 end
                 return columns[side]
             end
             function sub:AddLeftGroupbox(n) return groupbox(column(1), n) end
             function sub:AddRightGroupbox(n) return groupbox(column(2), n) end
-            function sub:AddPlayerList() playerList(self.Page) end
+            function sub:AddPlayerList()
+                local box = new("Frame", { Parent = self.Page, Size = UDim2.fromScale(1, 1), BackgroundColor3 = "Section" })
+                stroke(box)
+                strip(box, "Accent", false, 2, UDim2.fromOffset(0, 5), UDim2.new(1, 0, 0, 2))
+                local title = new("TextLabel", { Parent = box, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromScale(0.5, 0),
+                    Size = UDim2.fromOffset(textWidth("players") + 12, 13), Text = "players", FontFace = HeadingFont,
+                    TextColor3 = "Text", BackgroundColor3 = "Section", ZIndex = 11 })
+                title.BackgroundTransparency = 0
+                playerList(new("Frame", { Parent = box, Position = UDim2.fromOffset(7, 19), Size = UDim2.new(1, -14, 1, -26),
+                    BackgroundTransparency = 1 }))
+            end
 
             if not self.Current then self.Current = sub end
             if active == self then show(self) end
@@ -887,7 +1056,7 @@ local function hud(position)
     local f = new("Frame", { Parent = Gui, Position = position, Size = UDim2.fromOffset(160, 24),
         BackgroundColor3 = "Background", Visible = false, Active = true })
     stroke(f)
-    new("Frame", { Parent = f, Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = "Accent" })
+    stroke(f, "Accent")
     makeDraggable(f, f)
     return f
 end
@@ -952,7 +1121,6 @@ function Library:SetTheme(name)
             for prop, key in pairs(props) do inst[prop] = self.Theme[key] end
         end
     end
-    for _, paint in ipairs(self.TitlePainters or {}) do paint() end
     return true
 end
 
@@ -1137,3 +1305,4 @@ function Library:Unload()
 end
 
 return Library
+ 
