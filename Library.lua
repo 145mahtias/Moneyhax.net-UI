@@ -23,6 +23,13 @@ local Library = {
     ToggleKey = Enum.KeyCode.RightShift, TextSize = 12,
     ToggleTime = 0.18, SliderTime = 0.12, DropTime = 0.22, RevealTime = 0.55, StepTime = 0.5,
     PageOutTime = 0.1, PageInTime = 0.16,
+    TitleIcon = true, -- AK icon left of the title (main, login and loader windows)
+    TitleSize = 18, -- main, login and loader title
+    -- startup splash: the logo fades in, holds, fades out, then the menu reveals (times in seconds)
+    SplashEnabled = true, SplashIn = 0.6, SplashHold = 0.9, SplashOut = 0.6,
+    SplashScale = 2, -- screen pixels per logo pixel (lowered automatically on small screens)
+    SplashDim = 0.45, -- backdrop transparency at full fade-in (1 = none)
+    SplashBlur = 12, -- blur size at full fade-in (0 = none)
 }
 
 local env = getgenv and getgenv() or _G
@@ -221,6 +228,8 @@ local function strip(parent, key, vertical, thickness, position, size, z)
     return img
 end
 
+Library.Outlines = {} -- accent outlines as { top, bottom, left, right }, for the outline animation
+
 -- four strips just outside the parent. Scale-based, so AutomaticSize parents still shrink
 local function stroke(parent, key, thickness)
     key = key == "Accent" and "Accent" or "Edge"
@@ -231,6 +240,7 @@ local function stroke(parent, key, thickness)
         strip(parent, key, true, t, UDim2.fromOffset(-t, 0), UDim2.new(0, t, 1, 0)),
         strip(parent, key, true, t, UDim2.fromScale(1, 0), UDim2.new(0, t, 1, 0)),
     }
+    if key == "Accent" then table.insert(Library.Outlines, sides) end
     return { SetKey = function(_, newKey)
         for _, img in ipairs(sides) do
             Library:Set(img, img.Image ~= "" and "ImageColor3" or "BackgroundColor3", newKey)
@@ -298,16 +308,63 @@ local Gui = new("ScreenGui", { Name = HttpService:GenerateGUID(false), ResetOnSp
 Gui.Parent = gethui and gethui() or service("CoreGui")
 Library.Gui = Gui
 
+-- the title's colour cycle: white -> accent -> dark and back, 24 steps long
+local function waveColor(t, hard)
+    local accent = Library.Theme.Accent
+    t = t % 24
+    local k = (t <= 12 and t or 24 - t) / 12 -- triangle wave, 0..1
+    if hard then k = math.floor(k * 5 + 0.5) / 5 end
+    if k < 0.5 then return Color3.new(1, 1, 1):Lerp(accent, k * 2) end
+    return accent:Lerp(accent:Lerp(Color3.new(0, 0, 0), 0.45), (k - 0.5) * 2)
+end
+
+-- AK icon for the title: one-pixel cells ("#"), painted by the same wave as the text
+local AK_ICON = {
+    "......................#",
+    "...................####",
+    "...................####",
+    "...................###.",
+    "..................###..",
+    "...............#####...",
+    "..............#####....",
+    ".............####......",
+    "............#####......",
+    "...........#####.......",
+    "..........#####........",
+    ".........#####.........",
+    "........#######........",
+    ".......#############...",
+    "......##############...",
+    "......######..######...",
+    ".....#######...........",
+    "....######.............",
+    "....###.###............",
+    "...###..###............",
+    "..####.................",
+    ".####..................",
+    "#####..................",
+    "####...................",
+    "####...................",
+    ".##....................",
+}
+local ICON_GAP = 4 -- icon width + gap is a multiple of the wave's 3px cell, so the wave runs on from the icon into the text
+
 -- title: ProggyClean struck twice (1px apart) for bold (once when the bold font is active), sliced into cells so the wave stays blocky
+-- with an icon (windows without a caption) the icon + text pair stays centred; icon cells join the same wave
 local function waveTitle(outer, caption)
     local CELL_W, CELL_H, ROWS, TOP = 3, 4, 7, 1 -- rows span the whole title bar so no glyph gets clipped
     local text = caption or (Library.Title .. Library.Suffix)
-    local size = Library.TextSize
-    local span = textWidth(text) + 16
+    local size = caption and Library.TextSize or Library.TitleSize
+    -- the big title uses the font's real advance (7px at size 13), so the icon + text pair centres exactly
+    local textSpan = caption and textWidth(text) or math.floor(#text * size * 7 / 13 + 0.5)
+    local span = textSpan + 16
     local boxWidth = outer.Size.X.Offset
+    local iconWidth = (not caption and Library.TitleIcon) and (#AK_ICON[1] + ICON_GAP) or 0
+    local shift = math.floor(iconWidth / 2) -- the text moves right by half the icon's room
     local holder = new("Frame", { Parent = outer, Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, Active = true })
-    local cells = {}
-    local first = math.floor((boxWidth - span) / 2)
+    local cells, iconCells = {}, {}
+    local first = math.floor((boxWidth - span) / 2) + shift
+    local phaseBase = iconWidth / CELL_W
     for col = 0, math.ceil(span / CELL_W) - 1 do
         for r = 0, ROWS - 1 do
             local x, y = first + col * CELL_W, TOP + r * CELL_H
@@ -315,29 +372,39 @@ local function waveTitle(outer, caption)
                 BackgroundTransparency = 1, ClipsDescendants = true })
             local labels = {}
             for strike = 0, BoldActive and 0 or 1 do
-                labels[#labels + 1] = new("TextLabel", { Parent = clip, Position = UDim2.fromOffset(strike - x, -y),
+                labels[#labels + 1] = new("TextLabel", { Parent = clip, Position = UDim2.fromOffset(strike - x + shift, -y),
                     Size = UDim2.fromOffset(boxWidth, 28), Text = text, TextSize = size,
                     FontFace = FontFace, TextStrokeTransparency = 1 })
             end
-            cells[#cells + 1] = { labels = labels, phase = col + r }
+            cells[#cells + 1] = { labels = labels, phase = phaseBase + col + r }
+        end
+    end
+    if iconWidth > 0 then
+        -- the icon sits ICON_GAP px left of where the text starts (`span` carries 8px of padding on each side)
+        local left = math.floor(boxWidth / 2) + shift - math.floor(textSpan / 2) - ICON_GAP - #AK_ICON[1]
+        local origin = first - iconWidth -- left edge of the wave grid, so icon and text share one wave
+        local top = TOP + math.floor((ROWS * CELL_H - #AK_ICON) / 2) - 2 -- 2px up: lines up with the capitals, not the descender
+        for row, line in ipairs(AK_ICON) do
+            for column = 1, #line do
+                if line:sub(column, column) == "#" then
+                    local px, py = column - 1, row - 1
+                    local frame = new("Frame", { Parent = holder, Position = UDim2.fromOffset(left + px, top + py),
+                        Size = UDim2.fromOffset(1, 1), BackgroundColor3 = Color3.new(1, 1, 1) })
+                    iconCells[#iconCells + 1] = { frame = frame,
+                        phase = math.floor((left + px - origin) / CELL_W) + math.floor((top + py - TOP) / CELL_H) }
+                end
+            end
         end
     end
 
     local last, connection = nil, nil
     local function paint(step)
-        local accent = Library.Theme.Accent
-        local dark = accent:Lerp(Color3.new(0, 0, 0), 0.45)
         for _, cell in ipairs(cells) do
-            local t = (cell.phase - step) % 24
-            local k = (t <= 12 and t or 24 - t) / 12 -- triangle wave, 0..1
-            k = math.floor(k * 5 + 0.5) / 5          -- hard colour steps
-            local color
-            if k < 0.5 then
-                color = Color3.new(1, 1, 1):Lerp(accent, k * 2)
-            else
-                color = accent:Lerp(dark, (k - 0.5) * 2)
-            end
+            local color = waveColor(cell.phase - step, true)
             for _, label in ipairs(cell.labels) do label.TextColor3 = color end
+        end
+        for _, cell in ipairs(iconCells) do
+            cell.frame.BackgroundColor3 = waveColor(cell.phase - step, true)
         end
     end
     -- TextColor3 is driven here, so drop the theme binding these labels got on creation
@@ -1096,6 +1163,8 @@ function Library:CreateWindow(info)
     local built = false
     task.defer(function() -- after the caller has filled it with tabs
         built = true
+        self:PlaySplash() -- logo fades in and out first; no-op when disabled or the image is unavailable
+        if self.Unloaded then return end
         reveal(main)
         self:PlayLoadSound()
     end)
@@ -1241,7 +1310,7 @@ function Library:CreateWindow(info)
     end
 
     Library:Connect(UserInputService.InputBegan, function(input)
-        if input.KeyCode == Library.ToggleKey and not UserInputService:GetFocusedTextBox() then
+        if input.KeyCode == Library.ToggleKey and not self.Splashing and not UserInputService:GetFocusedTextBox() then
             closePopup()
             self.Hidden = not self.Hidden
             self:RefreshWindows()
@@ -1263,10 +1332,59 @@ local function hud(position)
 end
 
 local Watermark = hud(UDim2.fromOffset(12, 70))
-local WatermarkText = new("TextLabel", { Parent = Watermark, Size = UDim2.fromScale(1, 1), TextColor3 = "Text" })
 local Keys = hud(UDim2.fromOffset(12, 300))
-local KeysText = new("TextLabel", { Parent = Keys, Position = UDim2.fromOffset(6, 4), Size = UDim2.new(1, -12, 1, -6),
-    TextColor3 = "Text", TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top })
+
+-- one line of HUD text with the title's wave: the same 3x4 px cells, each clipping a full copy of the text
+local function waveLine(parent, align, phase)
+    local CELL_W, CELL_H, ROWS = 3, 4, 4
+    local holder = new("Frame", { Parent = parent, BackgroundTransparency = 1 })
+    local cells, used, text, width = {}, 0, nil, nil
+    local line = { Holder = holder }
+
+    function line:Paint(step)
+        for i = 1, used do
+            local cell = cells[i]
+            local color = waveColor(cell.phase - step, true)
+            for _, label in ipairs(cell.labels) do label.TextColor3 = color end
+        end
+    end
+
+    function line:Set(newText, newWidth)
+        if newText == text and newWidth == width then return end
+        text, width = newText, newWidth
+        holder.Size = UDim2.fromOffset(width, ROWS * CELL_H)
+        used = math.ceil(width / CELL_W) * ROWS
+        for i = 1, used do
+            local cell = cells[i]
+            if not cell then
+                local col, r = math.floor((i - 1) / ROWS), (i - 1) % ROWS
+                local x, y = col * CELL_W, r * CELL_H
+                local clip = new("Frame", { Parent = holder, Position = UDim2.fromOffset(x, y),
+                    Size = UDim2.fromOffset(CELL_W, CELL_H), BackgroundTransparency = 1, ClipsDescendants = true })
+                cell = { clip = clip, labels = {}, phase = col + r + phase }
+                for strike = 0, BoldActive and 0 or 1 do
+                    local label = new("TextLabel", { Parent = clip, Position = UDim2.fromOffset(strike - x, -y),
+                        TextXAlignment = align, TextStrokeTransparency = 1 })
+                    Library.Registry[label] = nil -- the wave owns TextColor3
+                    table.insert(cell.labels, label)
+                end
+                cells[i] = cell
+            end
+            cell.clip.Visible = true
+            for _, label in ipairs(cell.labels) do
+                label.Size = UDim2.fromOffset(width, 13)
+                label.Text = text
+            end
+        end
+        for i = used + 1, #cells do cells[i].clip.Visible = false end
+        self:Paint(math.floor(os.clock() * 14))
+    end
+    return line
+end
+
+local WatermarkLine = waveLine(Watermark, Enum.TextXAlignment.Center, 0)
+WatermarkLine.Holder.Position = UDim2.fromOffset(0, 5)
+local KeyLines = {}
 
 Library.WatermarkElements = { ["cheat name"] = true, uid = true, ping = true, fps = true }
 function Library:SetWatermarkVisibility(v) Watermark.Visible = v end
@@ -1295,8 +1413,8 @@ Library:Connect(RunService.RenderStepped, function(dt)
         end
         if e.fps then table.insert(parts, fps .. "fps") end
         local text = table.concat(parts, " | ")
-        WatermarkText.Text = text
         Watermark.Size = UDim2.fromOffset(textWidth(text) + 16, 24)
+        WatermarkLine:Set(text, textWidth(text) + 16)
     end
     if Keys.Visible then
         local lines = { "keybinds" }
@@ -1307,10 +1425,94 @@ Library:Connect(RunService.RenderStepped, function(dt)
         end
         local widest = 20
         for _, l in ipairs(lines) do widest = math.max(widest, #l) end
-        KeysText.Text = table.concat(lines, "\n")
+        for i, l in ipairs(lines) do
+            local line = KeyLines[i]
+            if not line then
+                line = waveLine(Keys, Enum.TextXAlignment.Left, (i - 1) * 3)
+                line.Holder.Position = UDim2.fromOffset(6, 4 + (i - 1) * 13)
+                KeyLines[i] = line
+            end
+            line.Holder.Visible = true
+            line:Set(l, textWidth(l) + 4)
+        end
+        for i = #lines + 1, #KeyLines do KeyLines[i].Holder.Visible = false end
         Keys.Size = UDim2.fromOffset(widest * Library.TextSize * 0.6 + 16, #lines * (Library.TextSize + 1) + 10)
     end
 end)
+
+-- wave animation: HUD text always, outlines while the toggle is on -------------
+local function shown(inst)
+    while inst and inst ~= Gui do
+        if inst:IsA("GuiObject") and not inst.Visible then return false end
+        inst = inst.Parent
+    end
+    return inst == Gui
+end
+
+-- each side gets a gradient sampling one wave that runs clockwise around the whole perimeter
+local function paintOutline(sides, now)
+    local parent = sides[1].Parent
+    if not shown(parent) then return end
+    local w, h = parent.AbsoluteSize.X, parent.AbsoluteSize.Y
+    local perimeter = 2 * (w + h)
+    if perimeter <= 0 then return end
+    local cycles = math.max(1, math.floor(perimeter / 240 + 0.5)) -- whole cycles, so there is no seam
+    local starts = { 0, w + h, 2 * w + h, w }  -- top, bottom, left, right
+    local lengths = { w, w, h, h }
+    local reversed = { false, true, true, false }
+    for i, img in ipairs(sides) do
+        local grad = img:FindFirstChildOfClass("UIGradient")
+        if not grad then
+            grad = new("UIGradient", { Parent = img, Rotation = i > 2 and 90 or 0 })
+            Library.Registry[img] = nil
+            local prop = img.Image ~= "" and "ImageColor3" or "BackgroundColor3"
+            img[prop] = Color3.new(1, 1, 1)
+        end
+        local keys = table.create(20)
+        for k = 0, 19 do
+            local a = k / 19
+            local s = starts[i] + (reversed[i] and 1 - a or a) * lengths[i]
+            keys[k + 1] = ColorSequenceKeypoint.new(a, waveColor(s / perimeter * cycles * 24 - now * 12))
+        end
+        grad.Color = ColorSequence.new(keys)
+    end
+end
+
+function Library:SetOutlineAnimation(enabled)
+    self.AnimateOutlines = enabled
+    if enabled then return end
+    for _, sides in ipairs(self.Outlines) do
+        for _, img in ipairs(sides) do
+            local grad = img:FindFirstChildOfClass("UIGradient")
+            if grad then
+                grad:Destroy()
+                self:Set(img, img.Image ~= "" and "ImageColor3" or "BackgroundColor3", "Accent")
+            end
+        end
+    end
+end
+
+do
+    local lastStep, nextOutline = nil, 0
+    Library:Connect(RunService.RenderStepped, function()
+        local now = os.clock()
+        local step = math.floor(now * 14)
+        if step ~= lastStep then
+            lastStep = step
+            if Watermark.Visible then WatermarkLine:Paint(step) end
+            if Keys.Visible then
+                for _, line in ipairs(KeyLines) do line:Paint(step) end
+            end
+        end
+        if Library.AnimateOutlines and now >= nextOutline then
+            nextOutline = now + 1 / 30
+            for i = #Library.Outlines, 1, -1 do
+                local sides = Library.Outlines[i]
+                if sides[1].Parent then paintOutline(sides, now) else table.remove(Library.Outlines, i) end
+            end
+        end
+    end)
+end
 
 -- themes + configs ------------------------------------------------------------
 function Library:SetTheme(name)
@@ -1418,6 +1620,7 @@ function Library:BuildSettings(tab)
         Values = { "cheat name", "uid", "game name", "ping", "fps" }, Default = { "cheat name", "uid", "ping", "fps" },
         Callback = function(v) self.WatermarkElements = v end })
     personal:AddToggle("_Keybinds", { Text = "keybinds", Callback = function(v) self:SetKeybindVisibility(v) end })
+    personal:AddToggle("_AnimateOutlines", { Text = "Animate outlines", Callback = function(v) self:SetOutlineAnimation(v) end })
     personal:AddLabel("menu key"):AddKeyPicker("_MenuKey", { Default = self.ToggleKey.Name, Mode = "Toggle", Text = "menu",
         ChangedCallback = function(key)
             local ok, code = pcall(function() return Enum.KeyCode[key] end)
@@ -2504,6 +2707,76 @@ local function bundledGameImage()
 end
 local BUNDLED_GAME_IMAGE = bundledGameImage()
 
+-- splash ------------------------------------------------------------------------
+-- bundled logo (restyled AK + Moneyhax.net): 174x195 px, one pixel per cell of the 8px logo grid; drawn
+-- with nearest-neighbour scaling. Written to the executor workspace once, like the game image.
+local BUNDLED_LOGO_B64 = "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"
+local LOGO_W, LOGO_H = 174, 195
+
+local function bundledLogo()
+    local ok, asset = pcall(function()
+        if type(isfolder) ~= "function" or type(makefolder) ~= "function"
+            or type(isfile) ~= "function" or type(writefile) ~= "function"
+            or type(getcustomasset) ~= "function" then
+            error("executor file asset functions are unavailable")
+        end
+        if not isfolder(Library.Folder) then makefolder(Library.Folder) end
+        local path = Library.Folder .. "/logo_v6.png"
+        if not isfile(path) then writefile(path, b64decode(BUNDLED_LOGO_B64)) end
+        return getcustomasset(path)
+    end)
+    if not ok then
+        warn("[ui] bundled logo unavailable: " .. tostring(asset))
+        return ""
+    end
+    return asset
+end
+local BUNDLED_LOGO = bundledLogo()
+
+-- yields while the logo fades in, holds and fades out; the menu and taskbar stay hidden meanwhile
+function Library:PlaySplash()
+    if not self.SplashEnabled or BUNDLED_LOGO == "" or self.Unloaded or self.Splashing then return end
+    local camera = workspace.CurrentCamera
+    local viewport = camera and camera.ViewportSize or Vector2.new(1280, 720)
+    local scale = math.max(1, math.min(self.SplashScale,
+        math.floor(viewport.Y * 0.7 / LOGO_H), math.floor(viewport.X * 0.7 / LOGO_W)))
+
+    self.Splashing = true
+    local wasHidden = self.Hidden
+    self.Hidden = true
+    self:RefreshWindows()
+
+    local blur = withBlur()
+    blur.Size = 0
+    local dim = new("Frame", { Parent = Gui, Size = UDim2.fromScale(1, 1), ZIndex = 60,
+        BackgroundColor3 = self.Theme.Background, BackgroundTransparency = 1 })
+    local logo = new("ImageLabel", { Parent = dim, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(LOGO_W * scale, LOGO_H * scale), BackgroundTransparency = 1, Image = BUNDLED_LOGO,
+        ImageTransparency = 1, ScaleType = Enum.ScaleType.Stretch, ResampleMode = Enum.ResamplerMode.Pixelated })
+
+    local function pause(seconds)
+        local started = os.clock()
+        repeat task.wait() until self.Unloaded or os.clock() - started >= seconds
+    end
+
+    self:Tween(logo, self.SplashIn, { ImageTransparency = 0 })
+    self:Tween(dim, self.SplashIn, { BackgroundTransparency = self.SplashDim })
+    self:Tween(blur, self.SplashIn, { Size = self.SplashBlur })
+    pause(self.SplashIn + self.SplashHold)
+
+    self:Tween(logo, self.SplashOut, { ImageTransparency = 1 })
+    self:Tween(dim, self.SplashOut, { BackgroundTransparency = 1 })
+    self:Tween(blur, self.SplashOut, { Size = 0 })
+    pause(self.SplashOut)
+
+    blur:Destroy()
+    if self.Blur == blur then self.Blur = nil end
+    dim:Destroy()
+    self.Hidden = wasHidden
+    self.Splashing = false
+    if not self.Unloaded then self:RefreshWindows() end
+end
+
 -- returns true on Execute, false on Exit (which also unloads)
 function Library:Loader(info)
     local blur = withBlur()
@@ -2570,4 +2843,4 @@ function Library:Unload()
     table.clear(self.Registry)
 end
 
-return Library 
+return Library
