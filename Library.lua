@@ -302,7 +302,7 @@ Library.Gui = Gui
 local function waveTitle(outer, caption)
     local CELL_W, CELL_H, ROWS, TOP = 3, 4, 7, 1 -- rows span the whole title bar so no glyph gets clipped
     local text = caption or (Library.Title .. Library.Suffix)
-    local size = Library.TextSize + 1
+    local size = Library.TextSize
     local span = textWidth(text) + 16
     local boxWidth = outer.Size.X.Offset
     local holder = new("Frame", { Parent = outer, Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, Active = true })
@@ -316,7 +316,8 @@ local function waveTitle(outer, caption)
             local labels = {}
             for strike = 0, BoldActive and 0 or 1 do
                 labels[#labels + 1] = new("TextLabel", { Parent = clip, Position = UDim2.fromOffset(strike - x, -y),
-                    Size = UDim2.fromOffset(boxWidth, 28), Text = text, TextSize = size, TextStrokeTransparency = 1 })
+                    Size = UDim2.fromOffset(boxWidth, 28), Text = text, TextSize = size,
+                    FontFace = FontFace, TextStrokeTransparency = 1 })
             end
             cells[#cells + 1] = { labels = labels, phase = col + r }
         end
