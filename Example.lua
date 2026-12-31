@@ -1,5 +1,5 @@
--- put Library.lua in your executor's workspace folder, or swap this for loadstring(game:HttpGet(url))()
-local Library = loadstring(readfile("Library.lua"))()
+-- load Library from the repo with loadstring
+local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/145mahtias/Moneyhax.net-UI/main/Library.lua"))()
 
 local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
@@ -152,8 +152,8 @@ Info:AddLabel("place id: " .. tostring(game.PlaceId))
 Info:AddLabel("ui: " .. Library.Title .. Library.Suffix)
 
 -- environment -------------------------------------------------------------------
-Library:BuildSettings(Environment)               -- environment > general
-Environment:AddSubTab("players"):AddPlayerList() -- environment > players
+Library:BuildSettings(Environment)
+Environment:AddSubTab("players"):AddPlayerList()
 
 -- callbacks ---------------------------------------------------------------------
 Toggles.AimEnabled:OnChanged(function(value) print("aimbot", value) end)
@@ -162,7 +162,7 @@ Options.HitSound:OnChanged(function(value) print("hit sound", value) end)
 
 for _, name in ipairs({ "AimEnabled", "EspBox", "Chams", "Fullbright", "CustomFov", "Hitmarker" }) do
     local toggle = Toggles[name]
-    local ready = false -- OnChanged fires once on registration; skip that one
+    local ready = false
     toggle:OnChanged(function(value)
         if ready and not Library.Unloaded and Toggles.AutoNotify.Value then Library:Notify(name .. (value and " on" or " off"), 2) end
     end)
@@ -170,7 +170,6 @@ for _, name in ipairs({ "AimEnabled", "EspBox", "Chams", "Fullbright", "CustomFo
 end
 
 Library:OnUnload(function()
-    -- Library:Unload switches every toggle off first, which already restores lighting and fov
     print("[" .. Library.Title .. "] unloaded")
 end)
 
