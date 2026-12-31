@@ -2094,7 +2094,7 @@ function Library:CreateTaskbar(icon)
     tool("esp", "esp preview", 220, 330, 394, buildEspPreview)
     tool("console", "console", 340, 320, -454, buildConsole)
     tool("skins", "skin changer", 400, 300, 0, buildSkins)
-    tool("spotify", "music player", 340, 230, -454, function(library, inner)
+    tool("spotify", "music player", 340, 250, -454, function(library, inner)
         return library:BuildSpotify(inner, library.Windows.spotify.Frame, pixelIcon)
     end)
 
@@ -2289,31 +2289,56 @@ do
         local art = new("ImageLabel", { Parent = player, Position = UDim2.fromOffset(10, 10), Size = UDim2.fromOffset(120, 120),
             BackgroundTransparency = 0, BackgroundColor3 = "Section", ScaleType = Enum.ScaleType.Crop })
         stroke(art)
-        local title = label(player, "nothing playing", 140, 18, 130, "Text")
-        local artist = label(player, "", 140, 36, 130)
+        local title = label(player, "nothing playing", 140, 24, 130, "Text")
+        local artist = label(player, "", 140, 42, 130)
 
         local function control(x, glyph)
-            local button = textButton(player, "", { Position = UDim2.fromOffset(x, 100), Size = UDim2.fromOffset(38, 30) })
+            local button = textButton(player, "", { Position = UDim2.fromOffset(x, 170), Size = UDim2.fromOffset(38, 30) })
             return button, pixelIcon(button, GLYPHS[glyph], UDim2.fromOffset(12, 8), glyph)
         end
-        local prevButton = control(140, "prev")
-        local playButton, playIcon = control(184, "play")
+        local prevButton = control(77, "prev")
+        local playButton, playIcon = control(121, "play")
         local pauseIcon = pixelIcon(playButton, GLYPHS.pause, UDim2.fromOffset(12, 8), "pause")
         pauseIcon.Visible = false
-        local nextButton = control(228, "next")
+        local nextButton = control(165, "next")
+
+        local seekTrack = new("Frame", { Parent = player, Position = UDim2.fromOffset(11, 140), Size = UDim2.fromOffset(258, 6),
+            BackgroundColor3 = "Section" })
+        stroke(seekTrack)
+        local seekFill = new("Frame", { Parent = seekTrack, Size = UDim2.fromScale(0, 1), BackgroundColor3 = "Accent" })
+        local elapsedLabel = label(player, "0:00", 10, 150, 60)
+        local lengthLabel = label(player, "0:00", 210, 150, 60)
+        lengthLabel.TextXAlignment = Enum.TextXAlignment.Right
+        local progressMs, durationMs, progressAt = 0, 0, 0
+
+        local function clock(ms)
+            local seconds = math.floor(ms / 1000)
+            local h, m = seconds // 3600, seconds // 60 % 60
+            if h > 0 then return string.format("%d:%02d:%02d", h, m, seconds % 60) end
+            return string.format("%d:%02d", m, seconds % 60)
+        end
+        -- counts up locally between polls; each poll resyncs it
+        local function paintProgress()
+            local ms = progressMs
+            if playing then ms += (os.clock() - progressAt) * 1000 end
+            ms = math.clamp(ms, 0, durationMs)
+            elapsedLabel.Text, lengthLabel.Text = clock(ms), clock(durationMs)
+            seekFill.Size = UDim2.fromScale(durationMs > 0 and ms / durationMs or 0, 1)
+        end
 
         local percent = new("TextLabel", { Parent = player, Position = UDim2.fromOffset(277, 8), Size = UDim2.fromOffset(36, 14), Text = "--" })
-        local hit = new("Frame", { Parent = player, Position = UDim2.fromOffset(285, 28), Size = UDim2.fromOffset(20, 124),
+        local hit = new("Frame", { Parent = player, Position = UDim2.fromOffset(285, 28), Size = UDim2.fromOffset(20, 146),
             BackgroundTransparency = 1, Active = true })
         local track = new("Frame", { Parent = hit, Position = UDim2.fromOffset(5, 0), Size = UDim2.new(0, 10, 1, 0),
             BackgroundColor3 = "Section" })
         stroke(track)
         local fill = new("Frame", { Parent = track, AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1),
             Size = UDim2.fromScale(1, 0), BackgroundColor3 = "Accent" })
-        pixelIcon(player, GLYPHS.speaker, UDim2.fromOffset(288, 160), "speaker")
+        pixelIcon(player, GLYPHS.speaker, UDim2.fromOffset(288, 182), "speaker")
 
-        local playerStatus = label(player, "", 10, 142, 260)
-        local disconnectButton = textButton(player, "disconnect", { Position = UDim2.fromOffset(10, 162), Size = UDim2.fromOffset(100, 18) })
+        local playerStatus = label(player, "", 140, 94, 130)
+        playerStatus.Size, playerStatus.TextWrapped = UDim2.fromOffset(130, 36), true
+        playerStatus.TextYAlignment = Enum.TextYAlignment.Bottom
 
         local function status(text)
             setupStatus.Text, playerStatus.Text = text, text
@@ -2339,8 +2364,10 @@ do
         local function clearTrack()
             artUrl, art.Image = nil, ""
             title.Text, artist.Text = "nothing playing", ""
+            progressMs, durationMs = 0, 0
             setPlaying(false)
             setVolume(nil)
+            paintProgress()
         end
         local function disconnect(reason)
             session += 1
@@ -2454,6 +2481,9 @@ do
                 local item = type(data.item) == "table" and data.item or nil
                 local device = type(data.device) == "table" and data.device or {}
                 setPlaying(data.is_playing == true)
+                progressMs, progressAt = tonumber(data.progress_ms) or 0, os.clock()
+                durationMs = item and tonumber(item.duration_ms) or 0
+                paintProgress()
                 if item then
                     title.Text = ascii(item.name)
                     local names = {}
@@ -2518,7 +2548,6 @@ do
         self:Connect(prevButton.Activated, function() command("POST", "/previous") end)
         self:Connect(nextButton.Activated, function() command("POST", "/next") end)
         self:Connect(playButton.Activated, function() command("PUT", playing and "/pause" or "/play") end)
-        self:Connect(disconnectButton.Activated, function() disconnect() end)
 
         self:Connect(linkButton.Activated, function()
             local clientId = idBox.Text:gsub("%s", "")
@@ -2590,6 +2619,7 @@ do
             local now = os.clock()
             if not outer.Visible or now < nextBars then return end
             nextBars = now + 1 / 15
+            paintProgress()
             for i, bar in ipairs(bars) do
                 local target = 4
                 if playing then
