@@ -25,6 +25,7 @@ local Library = {
     PageOutTime = 0.1, PageInTime = 0.16,
     TitleIcon = true, -- AK icon left of the title (main, login and loader windows)
     TitleSize = 18, -- main, login and loader title
+    NotifyTime = 0.22, KeybindTime = 0.22, -- pop in / out of notifications and the keybind list
     -- startup splash: the logo fades in, holds, fades out, then the menu reveals (times in seconds)
     SplashEnabled = true, SplashIn = 0.6, SplashHold = 0.9, SplashOut = 0.6,
     SplashScale = 2, -- screen pixels per logo pixel (lowered automatically on small screens)
@@ -559,12 +560,26 @@ Notes:FindFirstChildOfClass("UIListLayout").HorizontalAlignment = Enum.Horizonta
 
 function Library:Notify(text, duration)
     duration = duration or 4
-    local f = new("Frame", { Parent = Notes, Size = UDim2.fromOffset(textWidth(text) + 20, 23), BackgroundColor3 = "Section" })
+    local width, t = textWidth(text) + 20, self.NotifyTime
+    -- the list layout owns the slot's position, so the card inside it is what moves
+    local slot = new("Frame", { Parent = Notes, Size = UDim2.fromOffset(width, 0), BackgroundTransparency = 1 })
+    local f = new("Frame", { Parent = slot, Position = UDim2.fromOffset(width + 16, 0), Size = UDim2.fromOffset(width, 23),
+        BackgroundColor3 = "Section" })
     stroke(f)
     new("TextLabel", { Parent = f, Size = UDim2.fromScale(1, 1), Text = text, TextColor3 = "Text" })
     local bar = new("Frame", { Parent = f, Position = UDim2.new(0, 2, 1, -3), Size = UDim2.new(0, 0, 0, 1), BackgroundColor3 = "Accent" })
+    self:Tween(slot, t, { Size = UDim2.fromOffset(width, 23) })
+    self:Tween(f, t, { Position = UDim2.fromOffset(0, 0) })
     bar:TweenSize(UDim2.new(1, -4, 0, 1), Enum.EasingDirection.In, Enum.EasingStyle.Linear, duration, true)
-    task.delay(duration, function() f:Destroy() end)
+    task.delay(duration, function()
+        if self.Unloaded then return end
+        self:Tween(f, t, { Position = UDim2.fromOffset(width + 16, 0) })
+        task.wait(t)
+        if self.Unloaded then return end
+        self:Tween(slot, t, { Size = UDim2.fromOffset(width, 0) })
+        task.wait(t)
+        slot:Destroy()
+    end)
 end
 
 -- color picker popup -----------------------------------------------------------
@@ -637,6 +652,29 @@ local function openPicker(picker, anchor)
     blocker.Activated:Connect(closePopup)
 end
 
+-- key picker mode menu (right click) -------------------------------------------
+local function openModes(kp, anchor)
+    closePopup()
+    local blocker = new("TextButton", { Parent = Gui, Size = UDim2.fromScale(1, 1), ZIndex = 50 })
+    local at, size = anchor.AbsolutePosition, anchor.AbsoluteSize
+    local inset = service("GuiService"):GetGuiInset()
+    local box = new("Frame", { Parent = Gui, ZIndex = 51, Active = true, BackgroundColor3 = "Background",
+        AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromOffset(at.X + size.X, at.Y + inset.Y + 16),
+        Size = UDim2.fromOffset(66, 51) })
+    stroke(box, "Accent")
+    for i, mode in ipairs({ "Always", "Toggle", "Hold" }) do
+        local option = new("TextButton", { Parent = box, Position = UDim2.fromOffset(0, (i - 1) * 17),
+            Size = UDim2.new(1, 0, 0, 17), Text = mode, TextColor3 = kp.Mode == mode and "Accent" or "Dim" })
+        option.Activated:Connect(function()
+            kp.Mode = mode
+            closePopup()
+        end)
+    end
+    popup = { blocker, box }
+    blocker.Activated:Connect(closePopup)
+    blocker.MouseButton2Click:Connect(closePopup)
+end
+
 -- elements --------------------------------------------------------------------
 local Container = {}
 Container.__index = Container
@@ -693,7 +731,7 @@ local function addons(obj, frame, holderParent)
         local kp = signalled({ Type = "KeyPicker", Value = info.Default or "None", Mode = info.Mode or "Toggle",
             Text = info.Text or idx, Toggled = false, Sync = info.SyncToggleState, Clicks = {} }, info)
         local button = new("TextButton", { Parent = slot, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 13) })
-        local picking = false
+        local picking, boundAt = false, 0
         local function paint() button.Text = picking and "[...]" or ("[" .. kp.Value:lower() .. "]") end
         function kp:GetState()
             if self.Mode == "Always" then return true end
@@ -712,9 +750,8 @@ local function addons(obj, frame, holderParent)
         function kp:OnClick(fn) table.insert(self.Clicks, fn) end
         Library:Connect(button.Activated, function() picking = true; paint() end)
         Library:Connect(button.MouseButton2Click, function()
-            local modes = { Toggle = "Hold", Hold = "Always", Always = "Toggle" }
-            kp.Mode = modes[kp.Mode]
-            Library:Notify(kp.Text .. " mode: " .. kp.Mode:lower(), 2)
+            if picking or os.clock() - boundAt < 0.3 then return end -- this click was binding MB2
+            openModes(kp, button)
         end)
         Library:Connect(UserInputService.InputBegan, function(input, processed)
             local name
@@ -724,7 +761,7 @@ local function addons(obj, frame, holderParent)
             if not name then return end
             if picking then
                 if name == "MB1" then return end
-                picking = false
+                picking, boundAt = false, os.clock()
                 kp.Value = (name == "Escape" or name == "Backspace") and "None" or name
                 paint()
                 Library:Safe(info.ChangedCallback, kp.Value)
@@ -1166,7 +1203,7 @@ function Library:CreateWindow(info)
         self:PlaySplash() -- logo fades in and out first; no-op when disabled or the image is unavailable
         if self.Unloaded then return end
         reveal(main)
-        self:PlayLoadSound()
+        self:PlayLoadSound() -- only if the splash did not already play it
     end)
     local active
     local shownSub, fadeToken = nil, 0
@@ -1388,12 +1425,108 @@ local KeyLines = {}
 
 Library.WatermarkElements = { ["cheat name"] = true, uid = true, ping = true, fps = true }
 function Library:SetWatermarkVisibility(v) Watermark.Visible = v end
-function Library:SetKeybindVisibility(v) Keys.Visible = v end
+
+local paintKeys -- defined with the HUD refresh below
+local keysHost, keysToken = nil, 0
+
+-- the whole list fades and slides; the host moves, so a dragged position is kept
+function Library:SetKeybindVisibility(v)
+    v = v == true
+    if not keysHost then
+        if v == Keys.Visible then return end
+        keysHost = fadeHost(Keys, v and 1 or 0)
+        keysHost.Position = UDim2.fromOffset(v and -24 or 0, 0)
+    end
+    keysToken = keysToken + 1
+    local token, host = keysToken, keysHost
+    if v then
+        Keys.Visible = true
+        paintKeys() -- sized and filled before it shows
+    end
+    self:Tween(host, self.KeybindTime, { GroupTransparency = v and 0 or 1 }, "fade")
+    self:Tween(host, self.KeybindTime, { Position = UDim2.fromOffset(v and 0 or -24, 0) }, "slide")
+    task.delay(self.KeybindTime, function()
+        if token ~= keysToken or self.Unloaded then return end
+        Keys.Visible = v
+        Keys.Parent = Gui
+        host:Destroy()
+        keysHost = nil
+    end)
+end
 
 local gameName = "unknown"
 task.spawn(function()
     local ok, data = pcall(Marketplace.GetProductInfo, Marketplace, game.PlaceId)
     if ok and data then gameName = data.Name end
+end)
+
+local shownRows, keyCount, keysSize = {}, 0, nil
+
+-- one row per active key picker: it wipes in when the key turns on and wipes out when it turns off
+function paintKeys()
+    local entries = { { "header", "keybinds" } }
+    for _, kp in ipairs(Library.KeyPickers) do
+        if kp.Value ~= "None" and kp:GetState() then
+            table.insert(entries, { kp, string.format("[%s] %s (%s)", kp.Value:lower(), kp.Text, kp.Mode:lower()) })
+        end
+    end
+    local t, widest, active = Library.KeybindTime, 20, {}
+    for i, entry in ipairs(entries) do
+        local key, l = entry[1], entry[2]
+        widest = math.max(widest, #l)
+        active[key] = true
+        local y = 4 + (i - 1) * 13
+        local line = KeyLines[key]
+        if not line then
+            line = waveLine(Keys, Enum.TextXAlignment.Left, keyCount * 3)
+            keyCount = keyCount + 1
+            line.Holder.ClipsDescendants = true
+            KeyLines[key] = line
+        end
+        local holder, width = line.Holder, textWidth(l) + 4
+        line:Set(l, width)
+        if not shownRows[key] then
+            shownRows[key] = { y = y, width = width }
+            holder.Position = UDim2.fromOffset(6, y)
+            holder.Size = UDim2.fromOffset(0, 16)
+            holder.Visible = true
+            Library:Tween(holder, t, { Size = UDim2.fromOffset(width, 16) }, "wipe")
+        else
+            local row = shownRows[key]
+            if row.y ~= y then
+                row.y = y
+                Library:Tween(holder, t, { Position = UDim2.fromOffset(6, y) }, "move")
+            end
+            if row.width ~= width then
+                row.width = width
+                Library:Tween(holder, t, { Size = UDim2.fromOffset(width, 16) }, "wipe")
+            end
+        end
+    end
+    for key in pairs(shownRows) do
+        if not active[key] then
+            shownRows[key] = nil
+            local holder = KeyLines[key].Holder
+            Library:Tween(holder, t, { Size = UDim2.fromOffset(0, 16) }, "wipe")
+            task.delay(t, function()
+                if not shownRows[key] then holder.Visible = false end
+            end)
+        end
+    end
+    local w, h = widest * Library.TextSize * 0.6 + 16, #entries * (Library.TextSize + 1) + 10
+    local size = w .. "x" .. h
+    if size ~= keysSize then
+        keysSize = size
+        Library:Tween(Keys, t, { Size = UDim2.fromOffset(w, h) }, "size")
+    end
+end
+
+local keyElapsed = 0
+Library:Connect(RunService.RenderStepped, function(dt)
+    keyElapsed = keyElapsed + dt
+    if keyElapsed < 0.05 or not Keys.Visible then return end
+    keyElapsed = 0
+    paintKeys()
 end)
 
 local frames, elapsed = 0, 0
@@ -1415,28 +1548,6 @@ Library:Connect(RunService.RenderStepped, function(dt)
         local text = table.concat(parts, " | ")
         Watermark.Size = UDim2.fromOffset(textWidth(text) + 16, 24)
         WatermarkLine:Set(text, textWidth(text) + 16)
-    end
-    if Keys.Visible then
-        local lines = { "keybinds" }
-        for _, kp in ipairs(Library.KeyPickers) do
-            if kp.Value ~= "None" and kp:GetState() then
-                table.insert(lines, string.format("[%s] %s (%s)", kp.Value:lower(), kp.Text, kp.Mode:lower()))
-            end
-        end
-        local widest = 20
-        for _, l in ipairs(lines) do widest = math.max(widest, #l) end
-        for i, l in ipairs(lines) do
-            local line = KeyLines[i]
-            if not line then
-                line = waveLine(Keys, Enum.TextXAlignment.Left, (i - 1) * 3)
-                line.Holder.Position = UDim2.fromOffset(6, 4 + (i - 1) * 13)
-                KeyLines[i] = line
-            end
-            line.Holder.Visible = true
-            line:Set(l, textWidth(l) + 4)
-        end
-        for i = #lines + 1, #KeyLines do KeyLines[i].Holder.Visible = false end
-        Keys.Size = UDim2.fromOffset(widest * Library.TextSize * 0.6 + 16, #lines * (Library.TextSize + 1) + 10)
     end
 end)
 
@@ -1501,7 +1612,7 @@ do
             lastStep = step
             if Watermark.Visible then WatermarkLine:Paint(step) end
             if Keys.Visible then
-                for _, line in ipairs(KeyLines) do line:Paint(step) end
+                for _, line in pairs(KeyLines) do line:Paint(step) end
             end
         end
         if Library.AnimateOutlines and now >= nextOutline then
@@ -2759,6 +2870,7 @@ function Library:PlaySplash()
         repeat task.wait() until self.Unloaded or os.clock() - started >= seconds
     end
 
+    self:PlayLoadSound() -- starts with the logo
     self:Tween(logo, self.SplashIn, { ImageTransparency = 0 })
     self:Tween(dim, self.SplashIn, { BackgroundTransparency = self.SplashDim })
     self:Tween(blur, self.SplashIn, { Size = self.SplashBlur })
@@ -2843,4 +2955,4 @@ function Library:Unload()
     table.clear(self.Registry)
 end
 
-return Library
+return Library 
