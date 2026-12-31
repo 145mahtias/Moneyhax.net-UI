@@ -1808,8 +1808,40 @@ local ICONS = {
     esp = { "1100011", "1000001", "0011100", "0011100", "0001000", "1011101", "1100011" },
     console = { "0000000", "1000000", "0100000", "0010000", "0100000", "1001111", "0000000" },
     skins = { "0000000", "1111111", "1111110", "0110100", "1100000", "1100000", "0000000" },
+    spotify = { "0001111", "0001001", "0001001", "0001001", "0111011", "1111111", "0110110" },
 }
-local function pixelIcon(parent, rows, position)
+-- 16px pixel art icons shown 1:1; grayscale, so ImageColor3 tints the shading with the theme
+Library.IconImages = {}
+do
+    local sources = {
+        console = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAA0UlEQVR4nMWRIY6FQBBEqyZ7ChQKheIEKBQKsZLDgZnwExSKC6BQKBRqDjFlZhWb/3cTFvhiS1V3Uq8raeBdOeeCcy7czZsoiiAJ27bdghiSjOMYkrCu62WIAQCSTJIEkrAsyyWI2Q1JpmkKSZjn+TTEPA8kmWUZJGGaplMQ83NBkt57eO8BoLsMGMcxSEKe54/LDYZhCJJQFMUe/jwN6Ps+SEJZlqfD3wBrbZCEqqpewtbacCQA+GiaJkhCXde/LktC27ZHBTru5qD2n5/4X30BjFF9UDeMHFoAAAAASUVORK5CYII=",
+        esp = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABAUlEQVR4nIWTPa6FIBCFj8YtWFHZ6ALYgxXtdREuiAVYGW2tXIQ9lRWVO5iG29zhAULel5gwZM5xfrR6nschoG3bCgVyuZW11gkh9iR3KpkA2ADAWvsRQuwNEWVF9337t3VdF1Y1AQAROQCoAwOPMcYREfgxxrg0h3X1MAyvnlnY970/c+kM65pc+ex+XderuoSpzt1KKauwBSllOmRPcWU/wrKzm3kZnOf5GhgzjuMrP7o4jqMoZpRSkSaaAfeslNrDGYQxkm3U67q61CA8pzHjdcuyuMR1C+KtEHtdk/kSp8I5ilnXEBG01h8ADgDmeS6uVmsdtQv8bWFLcv/9G5kvDf6ucK/G378AAAAASUVORK5CYII=",
+        next = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAnUlEQVR4nM2RMQ6EIBAAx8S/UFFZ8QErKgrjG/EhVlRW+BNouEYuqHjRq5yEBJJhsgR4BWnjH7cFWNcVAO99AhBCNFeB7AIWGFqAGONOWpYlAUgpT6GjWw1knHMJoOu6b+hRIDPPcwJQSjXVQAjhZ6DAHt1bE/R9P+X9oydorafiOGzu7rurAWPM6eKtCcZxvLx4FSix27rDE/ftfADxxGC+vxY0qwAAAABJRU5ErkJggg==",
+        pause = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAVklEQVR4nGNgoBAwwhj/////jyLByEiUHAuyxIMHD5C5qxgYGMIIyaEY8OvXL5xOxSU33Az4+fMnTgNwyQ0yL1BkwMqVK3FqxifHiMZfhcYPI1JuKAMAT9ZEO46tzHEAAAAASUVORK5CYII=",
+        play = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAl0lEQVR4nGNgoCb4DwWk6GFE5ty/fx9Fs6KiIiMDAYCi4ObNm1htV1dXx2kQisTly5fxOl9XVxfDIBSBs2fPEuV/Y2NjuD4UA44fP05SAFpaWjKyIAv8/PmTFP0MDAwMq1AM+PXrF1G63NzcVsPYJBng4+OzGokbRrQBQUFBGBqJckFERAROjXgNiIuLI6gRH1gFxUMEAAB1yTkiINMQOwAAAABJRU5ErkJggg==",
+        prev = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAlklEQVR4nM2PMQ7DIBAEl8gPo6KiOik8ErdUfICKisr8BBrSgOVEBhNXXgmJQ7NzAnhESs0ddgGAGGObNQB1Vty2rZyxCwDknLsbQwhlxHQF3vthsStwzk0VvwQppf3heJ8WHLdxzhkAba193xLUKCEEAGhjzFD0aoLOn5WUkkkp18b8sleCXUREjIjWEavrmck/7NPzAQVrcAwP0MG4AAAAAElFTkSuQmCC",
+        skins = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAA5ElEQVR4nMWRMY6EMAxFn0d7EDr6oSEdFRUVEogjApGoqLgANFDRcIAcgjTZZlgxs6Bhmt0nRXEs++s7hr/EGOOMMW6fEwDnnDtuOUdEBECWZfm4ecP3fblZa7HWUlXV4X12fN/XQC0A4zh+7CIIAg3kssvVr0V932cASim9xXuUUvK1e+evBeu6uiiK9CM+MlLLUXaj67qn0YZhIAxDAOI41vBY4xtqgLZtM4Bpmrjf7wAkSSJXBABomubJTZqmGuB2VWBb3zzPWGspyzID8ssCRVGItRbP837EePeJJ/xa9//yDVNmemiQwbNLAAAAAElFTkSuQmCC",
+        speaker = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAA90lEQVR4nLVSK7KEMBDsUHsRFArFHVDY3dOhoihEFJyBmKioqCgOwZhZw1ABsu8jtquoTGe6uwYY4JtgZk75uq78SXtDjJFjjAxgvN6nvMiZQwhMRCCiW68sSxVCOEJuAd77w5wGeO8PU1VVSnjBCZxzJ3MaUNe1cs4dIXtvLKy1AABrLa5mCViWhQGgaRoltfQe27YBAOTMYe+NAF5Si/4hSbkPdhn3VMtZEBHmec6OL6K2bRUATNPEUh+v0HWdQvKvjTHP3BTGmGeifRHR56UahoHlwXmRRumnPAutNWutb5u43/1sFvR9fwrY+d/MCa7if5l/xRu/Ut3ahgwyzQAAAABJRU5ErkJggg==",
+        spotify = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAyklEQVR4nJ2SMRJGMBCFX0yuo3KW36hyAAfSaahC4TAqKlXuEM3+jZjFIuPNmFny3jcvZoEPok0AoGMD/N05F8ZOBJwDy7Lcwi+AaZponueYYjJgXVfRmKZpH+ZxHH+vgCzL+vMZgHzz7Fd8a5BLbbjnAvDeS5lbT/Q/uPMk0qEEISbuiWpARDQMg9gmeaIHWWv3ZvwBAE1E1Lbtw42BoihU0zSH7TTG9ACg67p+DLOAAtCdPucKAKqqOtDLsgxLJO4Bl2LzhR7T7A8b/pYcf/74tAAAAABJRU5ErkJggg==",
+    }
+    local ok, err = pcall(function()
+        if not isfolder(Library.Folder) then makefolder(Library.Folder) end
+        for name, data in pairs(sources) do
+            local path = Library.Folder .. "/icon_v3_" .. name .. ".png"
+            writefile(path, b64decode(data))
+            Library.IconImages[name] = getcustomasset(path)
+        end
+    end)
+    if not ok then warn("[ui] shaded icons unavailable, using basic icons: " .. tostring(err)) end
+end
+
+local function pixelIcon(parent, rows, position, name)
+    local image = Library.IconImages[name]
+    if image then
+        return new("ImageLabel", { Parent = parent, Position = position - UDim2.fromOffset(1, 1),
+            Size = UDim2.fromOffset(16, 16), BackgroundTransparency = 1, Image = image, ImageColor3 = "Accent",
+            ResampleMode = Enum.ResamplerMode.Pixelated })
+    end
     local holder = new("Frame", { Parent = parent, Position = position, Size = UDim2.fromOffset(14, 14), BackgroundTransparency = 1 })
     for y, line in ipairs(rows) do
         for x = 1, #line do
@@ -1819,6 +1851,7 @@ local function pixelIcon(parent, rows, position)
             end
         end
     end
+    return holder
 end
 
 -- the title's AK at 1px per cell, shaded light to dark like the splash logo; follows the theme accent
@@ -2061,9 +2094,13 @@ function Library:CreateTaskbar(icon)
     tool("esp", "esp preview", 220, 330, 394, buildEspPreview)
     tool("console", "console", 340, 320, -454, buildConsole)
     tool("skins", "skin changer", 400, 300, 0, buildSkins)
+    tool("spotify", "music player", 340, 230, -454, function(library, inner)
+        return library:BuildSpotify(inner, library.Windows.spotify.Frame, pixelIcon)
+    end)
 
     shade(bar)
-    local items = { { "menu", self.Title .. self.Suffix }, { "esp", "esp preview" }, { "console", "console" }, { "skins", "skin changer" } }
+    local items = { { "menu", self.Title .. self.Suffix }, { "esp", "esp preview" }, { "console", "console" }, { "skins", "skin changer" },
+        { "spotify", "music player" } }
     local x = 4
     for _, item in ipairs(items) do
         local id, text = item[1], item[2]
@@ -2074,7 +2111,7 @@ function Library:CreateTaskbar(icon)
         elseif id == "menu" then
             akIcon(button, UDim2.fromOffset(4, 0))
         else
-            pixelIcon(button, ICONS[id], UDim2.fromOffset(8, 7))
+            pixelIcon(button, ICONS[id], UDim2.fromOffset(8, 7), id)
         end
         local tip = new("Frame", { Parent = bar, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromOffset(x + 15, 42),
             Size = UDim2.fromOffset(textWidth(text) + 14, 19), BackgroundColor3 = "Section", Visible = false, ZIndex = 20 })
@@ -2099,6 +2136,483 @@ function Library:CreateTaskbar(icon)
     end
     bar.Size = UDim2.fromOffset(x, 36)
     self:RefreshWindows()
+end
+
+-- spotify player -------------------------------------------------------------
+do
+    local REDIRECT = "http://127.0.0.1:8888/callback" -- must match the dashboard entry character for character
+    local SCOPES = "user-read-playback-state user-modify-playback-state"
+    local API = "https://api.spotify.com/v1/me/player"
+    local TOKEN_URL = "https://accounts.spotify.com/api/token"
+    local POLL_TIME, VOLUME_DELAY = 3, 0.35
+
+    -- SHA-256 for the PKCE challenge (executors do not share one hash function)
+    local K = {
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    }
+
+    local function sha256(message)
+        local band, bxor, bnot, rrot, rsh = bit32.band, bit32.bxor, bit32.bnot, bit32.rrotate, bit32.rshift
+        local H = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 }
+        local bits = #message * 8
+        message ..= "\128" .. string.rep("\0", (55 - #message) % 64) .. string.pack(">I8", bits)
+        local w = {}
+        for chunk = 1, #message, 64 do
+            for i = 0, 15 do w[i] = string.unpack(">I4", message, chunk + i * 4) end
+            for i = 16, 63 do
+                local x, y = w[i - 15], w[i - 2]
+                local s0 = bxor(rrot(x, 7), rrot(x, 18), rsh(x, 3))
+                local s1 = bxor(rrot(y, 17), rrot(y, 19), rsh(y, 10))
+                w[i] = (w[i - 16] + s0 + w[i - 7] + s1) % 2 ^ 32
+            end
+            local a, b, c, d, e, f, g, h = table.unpack(H)
+            for i = 0, 63 do
+                local S1 = bxor(rrot(e, 6), rrot(e, 11), rrot(e, 25))
+                local ch = bxor(band(e, f), band(bnot(e), g))
+                local t1 = h + S1 + ch + K[i + 1] + w[i]
+                local S0 = bxor(rrot(a, 2), rrot(a, 13), rrot(a, 22))
+                local maj = bxor(band(a, b), band(a, c), band(b, c))
+                h, g, f, e, d, c, b, a = g, f, e, (d + t1) % 2 ^ 32, c, b, a, (t1 + S0 + maj) % 2 ^ 32
+            end
+            for i, v in ipairs({ a, b, c, d, e, f, g, h }) do H[i] = (H[i] + v) % 2 ^ 32 end
+        end
+        local out = {}
+        for i = 1, 8 do out[i] = string.pack(">I4", H[i]) end
+        return table.concat(out)
+    end
+
+    local function challengeFor(verifier)
+        local digest = sha256(verifier)
+        local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        local out = {}
+        for i = 1, #digest, 3 do
+            local a, b, c = string.byte(digest, i, i + 2)
+            local n = a * 65536 + (b or 0) * 256 + (c or 0)
+            local count = c and 4 or (b and 3 or 2)
+            for j = 1, count do
+                local index = math.floor(n / 64 ^ (4 - j)) % 64 + 1
+                out[#out + 1] = alphabet:sub(index, index)
+            end
+        end
+        return table.concat(out)
+    end
+
+    local function randomString()
+        return (HttpService:GenerateGUID(false) .. HttpService:GenerateGUID(false)):gsub("-", "")
+    end
+
+    local function form(fields)
+        local parts = {}
+        for key, value in pairs(fields) do
+            parts[#parts + 1] = key .. "=" .. HttpService:UrlEncode(value)
+        end
+        return table.concat(parts, "&")
+    end
+
+    local function decode(body)
+        if type(body) ~= "string" or body == "" then return nil end
+        local ok, data = pcall(HttpService.JSONDecode, HttpService, body)
+        return ok and type(data) == "table" and data or nil
+    end
+
+    local function send(options)
+        local fn = (syn and syn.request) or http_request or request
+        if not fn then return nil, "your executor has no request function" end
+        local ok, response = pcall(fn, options)
+        if not ok or type(response) ~= "table" then return nil, "request failed" end
+        return response
+    end
+
+    -- the bundled ProggyClean only has ASCII glyphs
+    local FOLD = {}
+    for plain, accented in pairs({
+        a = "Ã¡ Ã  Ã¤ Ã¢ Ã£ Ã¥", e = "Ã© Ã¨ Ã« Ãª", i = "Ã­ Ã¬ Ã¯ Ã®", o = "Ã³ Ã² Ã¶ Ã´ Ãµ", u = "Ãº Ã¹ Ã¼ Ã»", n = "Ã±", c = "Ã§",
+        A = "Ã Ã€ Ã„ Ã‚ Ãƒ Ã…", E = "Ã‰ Ãˆ Ã‹ ÃŠ", I = "Ã ÃŒ Ã ÃŽ", O = "Ã“ Ã’ Ã– Ã” Ã•", U = "Ãš Ã™ Ãœ Ã›", N = "Ã‘", C = "Ã‡",
+        ["'"] = "â€™ â€˜", ['"'] = "â€œ â€", ["-"] = "â€“ â€”",
+    }) do
+        for glyph in accented:gmatch("%S+") do FOLD[glyph] = plain end
+    end
+    local function ascii(text)
+        return (tostring(text or ""):gsub(utf8.charpattern, function(ch)
+            if #ch == 1 then return ch end
+            return FOLD[ch] or "?"
+        end))
+    end
+
+    local GLYPHS = {
+        prev = { "1000001", "1000111", "1011111", "1111111", "1011111", "1000111", "1000001" },
+        play = { "0100000", "0111000", "0111100", "0111111", "0111100", "0111000", "0100000" },
+        pause = { "0110110", "0110110", "0110110", "0110110", "0110110", "0110110", "0110110" },
+        next = { "1000001", "1110001", "1111101", "1111111", "1111101", "1110001", "1000001" },
+        speaker = { "0001001", "0011000", "1111010", "1111010", "1111010", "0011000", "0001001" },
+    }
+
+    function Library:BuildSpotify(inner, outer, pixelIcon)
+        local path = self.Folder .. "/spotify.json"
+        local auth = { clientId = "", refresh = nil }
+        local access, expires = nil, 0
+        local session, refreshing = 0, false -- session changes on connect/disconnect so late replies are dropped
+        local verifier, state
+        local artUrl, artPath, playing, blockedUntil, holdUntil = nil, nil, false, 0, 0
+        local wanted, sending, polling = nil, false, false
+
+        local function page()
+            return new("Frame", { Parent = inner, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false })
+        end
+        local setup, player = page(), page()
+
+        local function label(parent, text, x, y, w, color)
+            return new("TextLabel", { Parent = parent, Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, 14),
+                Text = text, TextColor3 = color or "Dim", TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd })
+        end
+
+        -- setup page
+        label(setup, "1. paste your spotify client id", 10, 8, 300, "Text")
+        local idBox = inputBox(setup, "client id")
+        idBox.Parent.Position, idBox.Parent.Size = UDim2.fromOffset(10, 26), UDim2.fromOffset(300, 20)
+        local linkButton = textButton(setup, "copy login link", { Position = UDim2.fromOffset(10, 52), Size = UDim2.fromOffset(300, 20) })
+        label(setup, "2. approve, then paste the page url", 10, 82, 300, "Text")
+        local urlBox = inputBox(setup, "http://127.0.0.1:8888/callback?code=...")
+        urlBox.Parent.Position, urlBox.Parent.Size = UDim2.fromOffset(10, 100), UDim2.fromOffset(300, 20)
+        local connectButton = textButton(setup, "connect", { Position = UDim2.fromOffset(10, 126), Size = UDim2.fromOffset(300, 20) })
+        local setupStatus = label(setup, "", 10, 164, 300)
+
+        -- player page
+        local art = new("ImageLabel", { Parent = player, Position = UDim2.fromOffset(10, 10), Size = UDim2.fromOffset(120, 120),
+            BackgroundTransparency = 0, BackgroundColor3 = "Section", ScaleType = Enum.ScaleType.Crop })
+        stroke(art)
+        local title = label(player, "nothing playing", 140, 18, 130, "Text")
+        local artist = label(player, "", 140, 36, 130)
+
+        local function control(x, glyph)
+            local button = textButton(player, "", { Position = UDim2.fromOffset(x, 100), Size = UDim2.fromOffset(38, 30) })
+            return button, pixelIcon(button, GLYPHS[glyph], UDim2.fromOffset(12, 8), glyph)
+        end
+        local prevButton = control(140, "prev")
+        local playButton, playIcon = control(184, "play")
+        local pauseIcon = pixelIcon(playButton, GLYPHS.pause, UDim2.fromOffset(12, 8), "pause")
+        pauseIcon.Visible = false
+        local nextButton = control(228, "next")
+
+        local percent = new("TextLabel", { Parent = player, Position = UDim2.fromOffset(277, 8), Size = UDim2.fromOffset(36, 14), Text = "--" })
+        local hit = new("Frame", { Parent = player, Position = UDim2.fromOffset(285, 28), Size = UDim2.fromOffset(20, 124),
+            BackgroundTransparency = 1, Active = true })
+        local track = new("Frame", { Parent = hit, Position = UDim2.fromOffset(5, 0), Size = UDim2.new(0, 10, 1, 0),
+            BackgroundColor3 = "Section" })
+        stroke(track)
+        local fill = new("Frame", { Parent = track, AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1),
+            Size = UDim2.fromScale(1, 0), BackgroundColor3 = "Accent" })
+        pixelIcon(player, GLYPHS.speaker, UDim2.fromOffset(288, 160), "speaker")
+
+        local playerStatus = label(player, "", 10, 142, 260)
+        local disconnectButton = textButton(player, "disconnect", { Position = UDim2.fromOffset(10, 162), Size = UDim2.fromOffset(100, 18) })
+
+        local function status(text)
+            setupStatus.Text, playerStatus.Text = text, text
+        end
+        local function showPage()
+            setup.Visible, player.Visible = auth.refresh == nil, auth.refresh ~= nil
+        end
+        local function save()
+            local ok = pcall(function()
+                if not isfolder(self.Folder) then makefolder(self.Folder) end
+                writefile(path, HttpService:JSONEncode(auth))
+            end)
+            if not ok then status("could not save the login") end
+        end
+        local function setVolume(value)
+            percent.Text = value and tostring(value) or "--"
+            fill.Size = UDim2.fromScale(1, (value or 0) / 100)
+        end
+        local function setPlaying(value)
+            playing = value
+            playIcon.Visible, pauseIcon.Visible = not value, value
+        end
+        local function clearTrack()
+            artUrl, art.Image = nil, ""
+            title.Text, artist.Text = "nothing playing", ""
+            setPlaying(false)
+            setVolume(nil)
+        end
+        local function disconnect(reason)
+            session += 1
+            auth.refresh, access, wanted = nil, nil, nil
+            save()
+            clearTrack()
+            showPage()
+            status(reason or "disconnected")
+        end
+
+        local function requestToken(fields)
+            local mine = session
+            local response, err = send({ Url = TOKEN_URL, Method = "POST", Body = form(fields),
+                Headers = { ["Content-Type"] = "application/x-www-form-urlencoded" } })
+            if mine ~= session or self.Unloaded then return false, "cancelled" end
+            if not response then return false, err end
+            local data = decode(response.Body)
+            if response.StatusCode ~= 200 or not data or not data.access_token then
+                local code = data and data.error
+                return false, (data and data.error_description) or code or ("http " .. tostring(response.StatusCode)), code
+            end
+            access, expires = data.access_token, os.clock() + (tonumber(data.expires_in) or 3600) - 60
+            if data.refresh_token then auth.refresh = data.refresh_token end
+            save()
+            return true
+        end
+
+        local function token()
+            while refreshing do task.wait() end
+            if access and os.clock() < expires then return access end
+            if not auth.refresh then return nil end
+            refreshing = true
+            local ok, result, message, code = pcall(requestToken,
+                { grant_type = "refresh_token", refresh_token = auth.refresh, client_id = auth.clientId })
+            refreshing = false
+            if ok and result then return access end
+            if code == "invalid_grant" then
+                disconnect("login expired, connect again")
+            else
+                status(ascii(ok and message or result))
+            end
+            return nil
+        end
+
+        local function api(method, route)
+            if os.clock() < blockedUntil then return nil end
+            local mine = session
+            local bearer = token()
+            if not bearer or mine ~= session then return nil end
+            local options = { Url = API .. route, Method = method, Headers = { Authorization = "Bearer " .. bearer } }
+            if method ~= "GET" then
+                options.Body = ""
+                options.Headers["Content-Type"] = "application/json"
+            end
+            local response, err = send(options)
+            if mine ~= session or self.Unloaded then return nil end
+            if not response then status(err); return nil end
+            local code = response.StatusCode
+            if code >= 200 and code < 300 then return response end
+            if code == 401 then
+                access = nil
+            elseif code == 429 then
+                local headers = response.Headers or {}
+                local wait = tonumber(headers["retry-after"] or headers["Retry-After"]) or 10
+                blockedUntil = os.clock() + wait
+                status("rate limited, wait " .. wait .. "s")
+            else
+                local data = decode(response.Body)
+                local message = data and type(data.error) == "table" and data.error.message
+                if code == 404 then message = "no device: press play in spotify once" end
+                status(ascii(message or ("spotify error " .. code)))
+            end
+            return nil
+        end
+
+        local function loadArt(url)
+            if url == artUrl then return end
+            artUrl, art.Image = url, ""
+            local id = url and url:match("/(%w+)$")
+            if not id then return end
+            task.spawn(function()
+                local response = send({ Url = url, Method = "GET" })
+                if self.Unloaded or artUrl ~= url then return end
+                if not response or response.StatusCode ~= 200 then
+                    artUrl = nil -- retry on the next poll
+                    return
+                end
+                local file = self.Folder .. "/spotify_art_" .. id .. ".jpg"
+                local ok = pcall(function()
+                    writefile(file, response.Body)
+                    art.Image = getcustomasset(file)
+                    if artPath and artPath ~= file and delfile then delfile(artPath) end
+                    artPath = file
+                end)
+                if not ok then status("could not load the cover") end
+            end)
+        end
+
+        local function refresh()
+            if polling or not auth.refresh then return end
+            polling = true
+            local ok, err = pcall(function()
+                local response = api("GET", "?additional_types=track,episode")
+                if not response then return end
+                local data = decode(response.Body)
+                if response.StatusCode == 204 or not data then
+                    clearTrack()
+                    status("open spotify and play something")
+                    return
+                end
+                local item = type(data.item) == "table" and data.item or nil
+                local device = type(data.device) == "table" and data.device or {}
+                setPlaying(data.is_playing == true)
+                if item then
+                    title.Text = ascii(item.name)
+                    local names = {}
+                    for _, a in ipairs(item.artists or {}) do names[#names + 1] = a.name end
+                    artist.Text = ascii(item.show and item.show.name or table.concat(names, ", "))
+                    local images = (item.album and item.album.images) or item.images or {}
+                    local image = images[2] or images[1] -- listed largest first
+                    loadArt(image and image.url)
+                end
+                if os.clock() >= holdUntil and not wanted then
+                    setVolume(device.supports_volume ~= false and tonumber(device.volume_percent) or nil)
+                end
+                status("on " .. ascii(device.name or "unknown device"))
+            end)
+            polling = false
+            if not ok then warn("[ui] spotify: " .. tostring(err)) end
+        end
+
+        local busy = false
+        local function command(method, route)
+            if busy then return end
+            busy = true
+            task.spawn(function()
+                local ok, err = pcall(function()
+                    if api(method, route) then
+                        task.wait(0.4) -- spotify applies the change a moment after replying
+                        refresh()
+                    end
+                end)
+                busy = false
+                if not ok then warn("[ui] spotify: " .. tostring(err)) end
+            end)
+        end
+
+        -- sends the latest slider value, at most once per VOLUME_DELAY
+        local function flushVolume()
+            if sending then return end
+            sending = true
+            task.spawn(function()
+                while wanted and not self.Unloaded do
+                    local value = wanted
+                    wanted = nil
+                    local ok, err = pcall(api, "PUT", "/volume?volume_percent=" .. value)
+                    if not ok then warn("[ui] spotify: " .. tostring(err)) end
+                    task.wait(VOLUME_DELAY)
+                end
+                sending = false
+            end)
+        end
+
+        drag(hit, function(pos)
+            if percent.Text == "--" then return end -- this device does not allow remote volume
+            local k = math.clamp((pos.Y - hit.AbsolutePosition.Y) / math.max(hit.AbsoluteSize.Y, 1), 0, 1)
+            local value = math.floor((1 - k) * 100 + 0.5)
+            holdUntil = os.clock() + 2
+            if percent.Text == tostring(value) then return end
+            setVolume(value)
+            wanted = value
+            flushVolume()
+        end)
+
+        self:Connect(prevButton.Activated, function() command("POST", "/previous") end)
+        self:Connect(nextButton.Activated, function() command("POST", "/next") end)
+        self:Connect(playButton.Activated, function() command("PUT", playing and "/pause" or "/play") end)
+        self:Connect(disconnectButton.Activated, function() disconnect() end)
+
+        self:Connect(linkButton.Activated, function()
+            local clientId = idBox.Text:gsub("%s", "")
+            if not clientId:match("^%w+$") then status("paste your client id first"); return end
+            auth.clientId = clientId
+            verifier, state = randomString(), randomString()
+            local link = "https://accounts.spotify.com/authorize?" .. form({
+                client_id = clientId, response_type = "code", redirect_uri = REDIRECT, scope = SCOPES,
+                state = state, code_challenge_method = "S256", code_challenge = challengeFor(verifier),
+            })
+            if setclipboard then
+                setclipboard(link)
+                status("link copied, open it in browser")
+            else
+                print("[spotify] open this link: " .. link)
+                status("no clipboard: link is in F9 console")
+            end
+        end)
+
+        local exchanging = false
+        self:Connect(connectButton.Activated, function()
+            if exchanging then return end
+            if not verifier then status("do step 1 first"); return end
+            local url = urlBox.Text
+            local code = url:match("[?&]code=([%w_%-]+)")
+            if not code then status("no code in that url"); return end
+            if url:match("[?&]state=(%w+)") ~= state then status("old url, copy a new link"); return end
+            exchanging = true
+            status("connecting...")
+            task.spawn(function()
+                session += 1
+                auth.refresh, access = nil, nil
+                local ok, result, message = pcall(requestToken, { grant_type = "authorization_code", code = code,
+                    redirect_uri = REDIRECT, client_id = auth.clientId, code_verifier = verifier })
+                exchanging = false
+                if self.Unloaded then return end
+                if ok and result and auth.refresh then
+                    verifier, urlBox.Text = nil, ""
+                    showPage()
+                    status("connected")
+                    refresh()
+                else
+                    status(ascii(ok and message or result))
+                end
+            end)
+        end)
+
+        pcall(function()
+            if not isfile(path) then return end
+            local saved = decode(readfile(path))
+            if saved and type(saved.clientId) == "string" then
+                auth.clientId = saved.clientId
+                auth.refresh = type(saved.refresh) == "string" and saved.refresh or nil
+                idBox.Text = saved.clientId
+            end
+        end)
+        showPage()
+
+        -- decorative equalizer behind both pages; Spotify's player API gives no audio levels
+        local backdrop = new("Frame", { Parent = inner, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 0 })
+        local bars = {}
+        for i = 1, 24 do
+            bars[i] = { height = 4, frame = new("Frame", { Parent = backdrop, AnchorPoint = Vector2.new(0, 1),
+                Position = UDim2.new(0, 5 + (i - 1) * 13, 1, 0), Size = UDim2.fromOffset(10, 4),
+                BackgroundColor3 = "Accent", BackgroundTransparency = 0.82 }) }
+        end
+        local nextBars = 0
+        self:Connect(RunService.RenderStepped, function()
+            local now = os.clock()
+            if not outer.Visible or now < nextBars then return end
+            nextBars = now + 1 / 15
+            for i, bar in ipairs(bars) do
+                local target = 4
+                if playing then
+                    target = 12 + 100 * math.abs(math.sin(now * 2.3 + i * 0.9)) * (0.55 + 0.45 * math.abs(math.sin(now * 3.7 + i * 2.1)))
+                end
+                bar.height += (target - bar.height) * 0.5
+                bar.frame.Size = UDim2.fromOffset(10, math.floor(bar.height / 4 + 0.5) * 4) -- 4px steps keep it pixelated
+            end
+        end)
+
+        task.spawn(function()
+            while not self.Unloaded do
+                if outer.Visible then
+                    refresh()
+                    task.wait(POLL_TIME)
+                else
+                    task.wait(0.25)
+                end
+            end
+        end)
+
+        return refresh -- runs when the window is opened
+    end
 end
 
 -- login + loader --------------------------------------------------------------
@@ -2996,4 +3510,4 @@ function Library:Unload()
     table.clear(self.Registry)
 end
 
-return Library 
+return Library
