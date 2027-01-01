@@ -1,7 +1,18 @@
 -- Library.lua : pixel-style executor UI with LinoriaLib-style Toggles / Options
+-- executor differences; globals on purpose so the main chunk gains no locals
+getcustomasset = getcustomasset or getsynasset
+setclipboard = setclipboard or toclipboard or set_clipboard
+if not isfile and readfile then
+    isfile = function(path) return (pcall(readfile, path)) end
+end
+
 local function service(name)
     local s = game:GetService(name)
-    return cloneref and cloneref(s) or s
+    if cloneref then
+        local ok, ref = pcall(cloneref, s)
+        if ok and ref then return ref end
+    end
+    return s
 end
 
 local Players = service("Players")
@@ -39,7 +50,7 @@ env.Toggles, env.Options = Library.Toggles, Library.Options
 local function rgb(r, g, b) return Color3.fromRGB(r, g, b) end
 local function theme(accent, back, inner, section, border)
     return { Accent = accent, Background = back, Inner = inner, Section = section, Border = border,
-        Text = rgb(255, 255, 255), Dim = rgb(140, 140, 140), Edge = border:Lerp(accent, 0.4) }
+        Text = rgb(255, 255, 255), Dim = rgb(140, 140, 140), Risk = rgb(255, 80, 80), RiskDim = rgb(160, 70, 70), Edge = border:Lerp(accent, 0.4) }
 end
 
 Library.ThemeOrder = { "Aptitude", "Lavender", "Gamesense", "Entropy", "Dracula", "Wine" }
@@ -88,12 +99,30 @@ end
 local function customFont(name, bytes)
     local ttf = Library.Folder .. "/" .. name .. ".ttf"
     local json = Library.Folder .. "/" .. name .. ".json"
-    if not isfile(ttf) then writefile(ttf, type(bytes) == "function" and bytes() or bytes) end
+    local data = type(bytes) == "function" and bytes() or nil
+    local cached = isfile(ttf) and readfile(ttf) or nil
+    -- rewrite a truncated or stale cache instead of trusting that the file exists
+    if data then
+        if cached ~= data then writefile(ttf, data) end
+    elseif not cached or #cached ~= 41208 then
+        data = game:HttpGet(bytes)
+        assert(#data == 41208, "bad font download")
+        writefile(ttf, data)
+    end
     writefile(json, HttpService:JSONEncode({
         name = name,
         faces = { { name = "Regular", weight = 400, style = "normal", assetId = getcustomasset(ttf) } },
     }))
-    return Font.new(getcustomasset(json))
+    local face = Font.new(getcustomasset(json))
+    -- Font.new succeeds even when the file did not load; both fonts here are monospaced
+    local widths = {}
+    for i, text in ipairs({ "iiiiiiii", "WWWWWWWW" }) do
+        local params = Instance.new("GetTextBoundsParams")
+        params.Text, params.Font, params.Size, params.Width = text, face, 13, 1000
+        widths[i] = TextService:GetTextBoundsAsync(params).X
+    end
+    assert(widths[1] == widths[2], "font did not apply")
+    return face
 end
 
 do
@@ -107,9 +136,8 @@ do
             if boldOk then return end
             warn("[ui] bold ProggyClean unavailable, using regular: " .. tostring(boldErr))
         end
-        FontFace = customFont("ProggyClean", function()
-            return game:HttpGet("https://raw.githubusercontent.com/ocornut/imgui/master/misc/fonts/ProggyClean.ttf")
-        end)
+        FontFace = customFont("ProggyClean",
+            "https://raw.githubusercontent.com/ocornut/imgui/19c3773cc09fffdf950c3e88273f0a15adad1176/misc/fonts/ProggyClean.ttf")
     end)
     if not ok then warn("[ui] ProggyClean unavailable, using Code font: " .. tostring(err)) end
 end
@@ -318,7 +346,10 @@ end)
 
 local Gui = new("ScreenGui", { Name = HttpService:GenerateGUID(false), ResetOnSpawn = false,
     IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 999 })
-Gui.Parent = gethui and gethui() or service("CoreGui")
+if not (gethui and pcall(function() Gui.Parent = gethui() end) and Gui.Parent)
+    and not pcall(function() Gui.Parent = service("CoreGui") end) then
+    Gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+end
 Library.Gui = Gui
 
 -- the title's colour cycle: white -> accent -> dark and back, 24 steps long
@@ -572,15 +603,19 @@ Notes:FindFirstChildOfClass("UIListLayout").HorizontalAlignment = Enum.Horizonta
 
 function Library:Notify(text, duration)
     duration = duration or 4
-    local width, t = textWidth(text) + 20, self.NotifyTime
+    text = tostring(text)
+    local longest, lines = 0, 0
+    for part in (text .. "\n"):gmatch("([^\n]*)\n") do longest, lines = math.max(longest, textWidth(part)), lines + 1 end
+    local width, t = longest + 20, self.NotifyTime
+    local height = 23 + (lines - 1) * 13
     -- the list layout owns the slot's position, so the card inside it is what moves
     local slot = new("Frame", { Parent = Notes, Size = UDim2.fromOffset(width, 0), BackgroundTransparency = 1 })
-    local f = new("Frame", { Parent = slot, Position = UDim2.fromOffset(width + 16, 0), Size = UDim2.fromOffset(width, 23),
+    local f = new("Frame", { Parent = slot, Position = UDim2.fromOffset(width + 16, 0), Size = UDim2.fromOffset(width, height),
         BackgroundColor3 = "Section" })
     stroke(f)
     new("TextLabel", { Parent = f, Size = UDim2.fromScale(1, 1), Text = text, TextColor3 = "Text" })
     local bar = new("Frame", { Parent = f, Position = UDim2.new(0, 2, 1, -3), Size = UDim2.new(0, 0, 0, 1), BackgroundColor3 = "Accent" })
-    self:Tween(slot, t, { Size = UDim2.fromOffset(width, 23) })
+    self:Tween(slot, t, { Size = UDim2.fromOffset(width, height) })
     self:Tween(f, t, { Position = UDim2.fromOffset(0, 0) })
     bar:TweenSize(UDim2.new(1, -4, 0, 1), Enum.EasingDirection.In, Enum.EasingStyle.Linear, duration, true)
     task.delay(duration, function()
@@ -695,7 +730,8 @@ end
 local Container = {}
 Container.__index = Container
 
-local function container(frame) return setmetatable({ Frame = frame }, Container) end
+local function container(frame) return setmetatable({ Frame = frame, Container = frame }, Container) end
+function Container:Resize() end -- groupboxes size themselves
 
 local function row(parent, height)
     return new("Frame", { Parent = parent, Size = UDim2.new(1, 0, 0, height or 15), BackgroundTransparency = 1 })
@@ -794,7 +830,12 @@ local function addons(obj, frame, holderParent)
         end)
         paint()
         Library.Options[idx] = kp
-        table.insert(Library.KeyPickers, kp)
+        if not info.NoUI then table.insert(Library.KeyPickers, kp) end
+        if kp.Sync and parentToggle then
+            parentToggle.Synced = parentToggle.Synced or {}
+            table.insert(parentToggle.Synced, kp)
+            kp.Toggled = parentToggle.Value
+        end
         return self
     end
 
@@ -848,13 +889,15 @@ function Container:AddToggle(idx, info)
         Library:Tween(mark, t, { Size = on and UDim2.fromScale(1, 1) or UDim2.fromOffset(0, 0),
             BackgroundTransparency = on and 0 or 1 })
         edge:SetKey(on and "Accent" or "Edge")
-        Library:Fade(label, "TextColor3", on and "Text" or "Dim", t)
+        local risky = info.Risk or info.Risky
+        Library:Fade(label, "TextColor3", risky and (on and "Risk" or "RiskDim") or (on and "Text" or "Dim"), t)
         Library:Tween(label, t, { Position = UDim2.fromOffset(on and 18 or 16, 0) }, "shift")
     end
     function toggle:SetValue(value)
         value = not not value
         if value == self.Value then return end
         self.Value = value
+        for _, kp in ipairs(self.Synced or {}) do kp.Toggled = value end
         paint()
         self:Fire()
     end
@@ -871,7 +914,11 @@ function Container:AddLabel(text)
     local frame = row(wrap)
     local label = new("TextLabel", { Parent = frame, Size = UDim2.fromScale(1, 1), Text = text,
         TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = "Text" })
-    local obj = { Type = "Label", SetText = function(_, t) label.Text = t end }
+    label.TextWrapped = true
+    local function fit() frame.Size = UDim2.new(1, 0, 0, math.max(15, label.TextBounds.Y + 2)) end
+    Library:Connect(label:GetPropertyChangedSignal("TextBounds"), fit)
+    fit()
+    local obj = { Type = "Label", SetText = function(_, t) label.Text = tostring(t) end }
     return addons(obj, frame, wrap)
 end
 
@@ -981,8 +1028,9 @@ function Container:AddDropdown(idx, info)
     local dropHolder = new("Frame", { Parent = clip, Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 0, 0),
         AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = "Section" })
     stroke(dropHolder)
-    local drop = new("Frame", { Parent = dropHolder, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
-        BackgroundTransparency = 1 })
+    local drop = new("ScrollingFrame", { Parent = dropHolder, Size = UDim2.new(1, 0, 0, 0), CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 2, BackgroundTransparency = 1 })
+    local function listHeight(count) return math.min(count, 10) * 15 end
     list(drop, 0)
 
     local rows, open = {}, false
@@ -990,7 +1038,7 @@ function Container:AddDropdown(idx, info)
     local function setOpen(state)
         open = state
         arrow.Text = open and "â–´" or "â–¾"
-        slide(clip, open, #dd.Values * 15 + 2)
+        slide(clip, open, listHeight(#dd.Values) + 2)
     end
     local function selected(v) if multi then return dd.Value[v] == true end return dd.Value == v end
     local function paint()
@@ -1021,6 +1069,7 @@ function Container:AddDropdown(idx, info)
     end
     function dd:SetValues(values)
         self.Values = values
+        drop.Size = UDim2.new(1, 0, 0, listHeight(#values))
         for _, r in pairs(rows) do r:Destroy() end
         table.clear(rows)
         for i, v in ipairs(values) do
@@ -1038,7 +1087,7 @@ function Container:AddDropdown(idx, info)
             end)
         end
         paint()
-        if open then slide(clip, true, #values * 15 + 2) end
+        if open then slide(clip, true, listHeight(#values) + 2) end
     end
     Library:Connect(head.Activated, function() setOpen(not open) end)
     dd:SetValues(dd.Values)
@@ -1046,7 +1095,10 @@ function Container:AddDropdown(idx, info)
         local def = info.Default
         if type(def) == "number" then def = dd.Values[def] end
         if multi and type(def) ~= "table" then def = { def } end
+        local callback = dd.Callback
+        dd.Callback = nil
         dd:SetValue(def)
+        dd.Callback = callback
     end
     Library.Options[idx] = dd
     return dd
@@ -1201,7 +1253,9 @@ function Library:CreateWindow(info)
     info = info or {}
     self.Title, self.Suffix = info.Title or self.Title, info.Suffix or self.Suffix
     self.UID = info.UID or self.UID
-    local width, height = 540, 600
+    local columnCount = info.Columns == 3 and 3 or 2
+    local width, height = info.Width or (columnCount == 3 and 760 or 540), info.Height or 600
+    self.WindowExtra = math.floor((width - 540) / 2) -- tool windows shift out by this much
     local main, inner = shell(width, height)
     self.Main = main
 
@@ -1323,7 +1377,8 @@ function Library:CreateWindow(info)
                 if not columns[side] then
                     local c = new("ScrollingFrame", { Parent = sub.Page, BackgroundTransparency = 1, CanvasSize = UDim2.new(),
                         AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 0,
-                        Position = side == 1 and UDim2.new() or UDim2.new(0.5, 4, 0, 0), Size = UDim2.new(0.5, -4, 1, 0) })
+                        Position = UDim2.new((side - 1) / columnCount, (side - 1) * 8 / columnCount, 0, 0),
+                        Size = UDim2.new(1 / columnCount, -8 * (columnCount - 1) / columnCount, 1, 0) })
                     list(c, 7)
                     new("UIPadding", { Parent = c, PaddingLeft = UDim.new(0, 1), PaddingRight = UDim.new(0, 1), PaddingBottom = UDim.new(0, 2), PaddingTop = UDim.new(0, 1) })
                     columns[side] = c
@@ -1331,7 +1386,8 @@ function Library:CreateWindow(info)
                 return columns[side]
             end
             function sub:AddLeftGroupbox(n) return groupbox(column(1), n) end
-            function sub:AddRightGroupbox(n) return groupbox(column(2), n) end
+            function sub:AddMiddleGroupbox(n) return groupbox(column(2), n) end
+            function sub:AddRightGroupbox(n) return groupbox(column(columnCount), n) end
             function sub:AddPlayerList()
                 local box = new("Frame", { Parent = self.Page, Size = UDim2.fromScale(1, 1), BackgroundColor3 = "Section" })
                 stroke(box)
@@ -1356,6 +1412,7 @@ function Library:CreateWindow(info)
             return general
         end
         function tab:AddLeftGroupbox(n) return default():AddLeftGroupbox(n) end
+        function tab:AddMiddleGroupbox(n) return default():AddMiddleGroupbox(n) end
         function tab:AddRightGroupbox(n) return default():AddRightGroupbox(n) end
 
         if not active then show(tab) end
@@ -1651,6 +1708,7 @@ function Library:SetTheme(name)
             for prop, key in pairs(props) do inst[prop] = self.Theme[key] end
         end
     end
+    for _, entry in pairs(self.RegistryMap or {}) do self:ApplyEntry(entry) end
     return true
 end
 
@@ -2087,7 +2145,8 @@ function Library:CreateTaskbar(icon)
 
     local function tool(id, title, width, height, offset, build)
         local outer, inner = shell(width, height, title)
-        outer.Position = UDim2.new(0.5, offset, 0.5, 0)
+        local extra = self.WindowExtra or 0
+        outer.Position = UDim2.new(0.5, offset + (offset > 0 and extra or offset < 0 and -extra or 0), 0.5, 0)
         self.Windows[id] = { Frame = outer, Open = false }
         self.Windows[id].OnShow = build(self, inner)
     end
@@ -2223,7 +2282,8 @@ do
     end
 
     local function send(options)
-        local fn = (syn and syn.request) or http_request or request
+        local fn = request or http_request or (http and http.request) or (syn and syn.request)
+            or (fluxus and fluxus.request)
         if not fn then return nil, "your executor has no request function" end
         local ok, response = pcall(fn, options)
         if not ok or type(response) ~= "table" then return nil, "request failed" end
@@ -2233,9 +2293,9 @@ do
     -- the bundled ProggyClean only has ASCII glyphs
     local FOLD = {}
     for plain, accented in pairs({
-        a = "Ã¡ Ã  Ã¤ Ã¢ Ã£ Ã¥", e = "Ã© Ã¨ Ã« Ãª", i = "Ã­ Ã¬ Ã¯ Ã®", o = "Ã³ Ã² Ã¶ Ã´ Ãµ", u = "Ãº Ã¹ Ã¼ Ã»", n = "Ã±", c = "Ã§",
-        A = "Ã Ã€ Ã„ Ã‚ Ãƒ Ã…", E = "Ã‰ Ãˆ Ã‹ ÃŠ", I = "Ã ÃŒ Ã ÃŽ", O = "Ã“ Ã’ Ã– Ã” Ã•", U = "Ãš Ã™ Ãœ Ã›", N = "Ã‘", C = "Ã‡",
-        ["'"] = "â€™ â€˜", ['"'] = "â€œ â€", ["-"] = "â€“ â€”",
+        a = "ÃƒÂ¡ Ãƒ  ÃƒÂ¤ ÃƒÂ¢ ÃƒÂ£ ÃƒÂ¥", e = "ÃƒÂ© ÃƒÂ¨ ÃƒÂ« ÃƒÂª", i = "ÃƒÂ­ ÃƒÂ¬ ÃƒÂ¯ ÃƒÂ®", o = "ÃƒÂ³ ÃƒÂ² ÃƒÂ¶ ÃƒÂ´ ÃƒÂµ", u = "ÃƒÂº ÃƒÂ¹ ÃƒÂ¼ ÃƒÂ»", n = "ÃƒÂ±", c = "ÃƒÂ§",
+        A = "ÃƒÂ Ãƒâ‚¬ Ãƒâ€ž Ãƒâ€š ÃƒÆ’ Ãƒâ€¦", E = "Ãƒâ€° ÃƒË† Ãƒâ€¹ ÃƒÅ ", I = "ÃƒÂ ÃƒÅ’ ÃƒÂ ÃƒÅ½", O = "Ãƒâ€œ Ãƒâ€™ Ãƒâ€“ Ãƒâ€ Ãƒâ€¢", U = "ÃƒÅ¡ Ãƒâ„¢ ÃƒÅ“ Ãƒâ€º", N = "Ãƒâ€˜", C = "Ãƒâ€¡",
+        ["'"] = "Ã¢â‚¬â„¢ Ã¢â‚¬Ëœ", ['"'] = "Ã¢â‚¬Å“ Ã¢â‚¬Â", ["-"] = "Ã¢â‚¬â€œ Ã¢â‚¬â€",
     }) do
         for glyph in accented:gmatch("%S+") do FOLD[glyph] = plain end
     end
@@ -2558,8 +2618,7 @@ do
                 client_id = clientId, response_type = "code", redirect_uri = REDIRECT, scope = SCOPES,
                 state = state, code_challenge_method = "S256", code_challenge = challengeFor(verifier),
             })
-            if setclipboard then
-                setclipboard(link)
+            if setclipboard and pcall(setclipboard, link) then
                 status("link copied, open it in browser")
             else
                 print("[spotify] open this link: " .. link)
@@ -3526,18 +3585,155 @@ function Library:Loader(info)
     return choice == true and not failed
 end
 
-function Library:OnUnload(fn) self.UnloadCallback = fn end
+Library.UnloadCallbacks, Library.Destroyables = {}, {}
+function Library:OnUnload(fn) table.insert(self.UnloadCallbacks, fn) end
 
 function Library:Unload()
     if self.Unloaded then return end
     self.Unloaded = true
     for _, t in pairs(self.Toggles) do t:SetValue(false) end -- lets features switch themselves off
-    self:Safe(self.UnloadCallback)
+    for _, fn in ipairs(self.UnloadCallbacks) do self:Safe(fn) end
+    for _, item in ipairs(self.Destroyables) do self:Safe(function() item:Destroy() end) end
     for _, c in ipairs(self.Connections) do c:Disconnect() end
     closePopup()
     if self.Blur then self.Blur:Destroy() end
     Gui:Destroy()
     table.clear(self.Registry)
+    table.clear(self.RegistryMap or {})
 end
 
-return Library
+-- LinoriaLib compatibility ------------------------------------------------------
+-- own function scope so it adds no locals to the main chunk
+;(function()
+    local COLORS = { AccentColor = "Accent", MainColor = "Section", BackgroundColor = "Background",
+        OutlineColor = "Border", FontColor = "Text" }
+
+    setmetatable(Library, { __index = function(self, key)
+        if COLORS[key] then return self.Theme[COLORS[key]] end
+        if key == "FontFace" then return FontFace end
+        if key == "Font" then return Enum.Font.Code end
+        if key == "FontSize" then return self.TextSize end
+        return nil
+    end })
+
+    Library.RegistryMap = {}
+
+    function Library:ApplyEntry(entry)
+        local inst = entry.Instance
+        for prop, value in pairs(entry.Properties) do
+            if type(value) == "function" then inst[prop] = value()
+            elseif COLORS[value] then inst[prop] = self[value] end
+        end
+    end
+
+    function Library:AddToRegistry(inst, props)
+        local entry = self.RegistryMap[inst] or { Instance = inst, Properties = {} }
+        for prop, value in pairs(props) do entry.Properties[prop] = value end
+        self.RegistryMap[inst] = entry
+        self:ApplyEntry(entry)
+    end
+
+    function Library:RemoveFromRegistry(inst) self.RegistryMap[inst] = nil end
+
+    function Library:Create(class, props)
+        local inst = Instance.new(class)
+        for key, value in pairs(props) do
+            if key ~= "Parent" then inst[key] = value end
+        end
+        inst.Parent = props.Parent
+        return inst
+    end
+
+    function Library:CreateLabel(props)
+        local label = Instance.new("TextLabel")
+        label.BackgroundTransparency = 1
+        label.BorderSizePixel = 0
+        label.FontFace = FontFace
+        label.TextSize = self.TextSize
+        label.TextStrokeTransparency = 0.5
+        for key, value in pairs(props) do
+            if key ~= "Parent" then label[key] = value end
+        end
+        self:AddToRegistry(label, { TextColor3 = "FontColor" })
+        label.Parent = props.Parent
+        return label
+    end
+
+    Library.KeybindFrame = setmetatable({}, {
+        __index = function(_, key) if key == "Visible" then return Keys.Visible end return nil end,
+        __newindex = function(_, key, value) if key == "Visible" then Library:SetKeybindVisibility(value) end end,
+    })
+
+    function Library:Toggle()
+        if self.Splashing then return end
+        closePopup()
+        self.Hidden = not self.Hidden
+        self:RefreshWindows()
+    end
+
+    -- separate two-column window; info = { Title, Size, Position, Id }
+    function Library:CreateFloatingWindow(info)
+        local size = info.Size or UDim2.fromOffset(600, 500)
+        local outer, inner = shell(size.X.Offset, size.Y.Offset, info.Title or "window")
+        if info.Position then
+            outer.AnchorPoint = Vector2.new(0, 0)
+            outer.Position = info.Position
+        end
+        self.Windows = self.Windows or {}
+
+        -- DeltaSkins takes over the taskbar's skin changer button
+        local id = info.Id or info.Title
+        if id == "DeltaSkins" and self.Windows.skins then id = "skins" end
+        local entry = self.Windows[id]
+        if entry then entry.Frame:Destroy() else entry = {}; self.Windows[id] = entry end
+        entry.Frame, entry.Open, entry.OnShow, entry.Shown = outer, false, nil, false
+        outer.Visible = false
+
+        local columns = {}
+        for side = 1, 2 do
+            local column = new("ScrollingFrame", { Parent = inner, BackgroundTransparency = 1, CanvasSize = UDim2.new(),
+                AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 0,
+                Position = UDim2.new((side - 1) * 0.5, side == 1 and 7 or 4, 0, 7), Size = UDim2.new(0.5, -11, 1, -14) })
+            list(column, 7)
+            new("UIPadding", { Parent = column, PaddingLeft = UDim.new(0, 1), PaddingRight = UDim.new(0, 1),
+                PaddingBottom = UDim.new(0, 2), PaddingTop = UDim.new(0, 1) })
+            columns[side] = column
+        end
+
+        local boxes, destroyed = 0, false
+        local win = {}
+        function win:AddGroupbox(name) -- first two go left, the rest right
+            boxes = boxes + 1
+            return groupbox(columns[boxes <= 2 and 1 or 2], name)
+        end
+        function win:SetVisible(state)
+            if destroyed then return end
+            entry.Open = state == true
+            if entry.Open then
+                Library.Hidden = false
+                for _, other in pairs(Library.Windows) do other.Frame.ZIndex = 1 end
+                outer.ZIndex = 5
+            end
+            Library:RefreshWindows()
+        end
+        function win:Show() self:SetVisible(true) end
+        function win:Hide() self:SetVisible(false) end
+        function win:Toggle() self:SetVisible(not self.Visible) end
+        function win:Destroy()
+            if destroyed then return end
+            destroyed, entry.Open = true, false
+            outer:Destroy()
+        end
+
+        local close = textButton(outer, "x", { Position = UDim2.new(1, -24, 0, 6), Size = UDim2.fromOffset(16, 16), ZIndex = 5 })
+        Library:Connect(close.Activated, function() win:Hide() end)
+
+        return setmetatable(win, { __index = function(_, key)
+            if key == "Destroyed" then return destroyed end
+            if key == "Visible" then return not destroyed and entry.Open and not Library.Hidden end
+            return nil
+        end })
+    end
+end)()
+
+return Library 
